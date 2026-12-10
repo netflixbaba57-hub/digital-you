@@ -165,4 +165,15 @@ def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        # Phase 10: security audit log — sensitive actions only
+        # (backup export/import, erase, token store/delete). No values,
+        # no message bodies, ever.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS security_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL,
+                detail TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
         conn.commit()

@@ -60,6 +60,22 @@ POST /api/integrations/{platform}/send      -> {"recipient", "message",
                               platform's *_ENABLED flag is on in config.
                               403 otherwise (not approved / sending
                               disabled), 409 when unconfigured.
+
+Security & optimisation (Phase 10, local only — see services/security.py
+and docs/PHASE-10.md):
+GET  /api/security/status   -> encryption state, backup availability,
+                              rate-limit + cache config, token/audit counts
+GET  /api/security/audit?limit= -> security audit log (actions only)
+GET  /api/security/tokens   -> stored token *names* only (never values)
+POST /api/security/tokens   -> {"name", "value"} stores one token encrypted
+DELETE /api/security/tokens/{name} -> deletes one stored token
+POST /api/backup/export     -> downloads a local JSON backup (memories,
+                              personality, settings, reminders, documents,
+                              video metadata — never tokens/secrets)
+POST /api/backup/import     -> {"backup": {...}, "confirm": true} restores
+                              (merge; without confirm nothing changes)
+DELETE /api/data/erase      -> {"confirm": true} deletes ALL local user
+                              data and reports per-table counts
 """
 
 from __future__ import annotations
@@ -67,6 +83,7 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
@@ -77,6 +94,16 @@ from connectors import get_connector, list_connectors, list_statuses
 from connectors.audit import list_audit, log_audit
 from core.config import settings
 from database.db import get_connection
+from services import security
+from services.backup import (
+    BACKUP_FORMAT,
+    BACKUP_VERSION,
+    backup_summary,
+    build_backup,
+    data_counts,
+    erase_all_data,
+    import_backup,
+)
 from services.brain import answer
 from services.memory_service import (
     VALID_CATEGORIES,
@@ -198,11 +225,16 @@ class IntegrationSendRequest(BaseModel):
 
 @router.get("/status")
 def status() -> dict:
+    # Phase 10: cached for a few seconds — the phone polls this often,
+    # and the values are the user's own local data.
+    cached = security.status_cache.get("status")
+    if cached is not None:
+        return dict(cached)
     voice = voice_status()
-    return {
+    body = {
         "app": "digital-you",
-        "version": "0.9.0",
-        "phase": "9",
+        "version": "1.0.0",
+        "phase": "10",
         "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
         "ollama_reachable": default_client.is_reachable(),
@@ -224,7 +256,15 @@ def status() -> dict:
         "reminders_pending": len(list_reminders(status="pending", limit=1000)),
         "documents_count": len(list_documents(limit=1000)),
         "notifications_count": len(list_notifications(limit=1000)),
+        # Phase 10: security at a glance (no secrets, no values).
+        "encryption_enabled": security.encryption_status()["enabled"],
+        "encryption_key_source": security.encryption_status()["key_source"],
+        "rate_limit_max_requests": security.rate_limiter.max_requests,
+        "rate_limit_window_seconds": security.rate_limiter.window_seconds,
+        "security_cache_ttl_seconds": settings.security_cache_ttl_seconds,
     }
+    security.status_cache.set("status", body)
+    return body
 
 
 @router.get("/models")
@@ -251,9 +291,19 @@ def get_memory(category: str | None = None, q: str | None = None, limit: int = 1
 
     With ``q`` the results are ranked by similarity (each carries a
     ``score``); without it, newest first. ``category`` filters both.
+    Phase 10: searches are cached for a few seconds; any memory write
+    invalidates the cache, so a search never misses a just-added memory.
     """
     if category is not None and category not in VALID_CATEGORIES:
         raise HTTPException(status_code=422, detail=f"invalid category {category!r}")
+    if q and q.strip():
+        cache_key = f"memory:{category}:{q.strip()}:{limit}"
+        cached = security.memory_search_cache.get(cache_key)
+        if cached is not None:
+            return {"memories": cached}
+        result = list_memories(category, limit=limit, q=q)
+        security.memory_search_cache.set(cache_key, result)
+        return {"memories": result}
     return {"memories": list_memories(category, limit=limit, q=q)}
 
 
@@ -272,6 +322,7 @@ def post_memory(req: MemoryRequest, response: Response) -> dict:
         result = add_memory(req.category, req.content, req.source)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    security.memory_search_cache.clear()  # Phase 10: never serve a stale search
     response.status_code = 200 if result.get("duplicate") else 201
     return result
 
@@ -288,6 +339,7 @@ def put_memory(memory_id: int, req: MemoryUpdateRequest) -> dict:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail="memory not found")
+    security.memory_search_cache.clear()
     return result
 
 
@@ -295,6 +347,7 @@ def put_memory(memory_id: int, req: MemoryUpdateRequest) -> dict:
 def remove_memory(memory_id: int) -> dict:
     if not delete_memory(memory_id):
         raise HTTPException(status_code=404, detail="memory not found")
+    security.memory_search_cache.clear()
     return {"deleted": memory_id}
 
 
@@ -921,3 +974,131 @@ def fuzzy_search_endpoint(q: str = Query(min_length=1, max_length=1000)) -> dict
     about 'colour'. Each hit says whether it matched semantically
     or fuzzily."""
     return {"memories": fuzzy_search_memories(q, limit=10)}
+
+
+# --- Security, backup & erase (Phase 10) -------------------------------------
+
+
+class TokenStoreRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    value: str = Field(min_length=1, max_length=8192)
+
+
+class BackupImportRequest(BaseModel):
+    backup: dict
+    confirm: bool = False
+
+
+class EraseRequest(BaseModel):
+    confirm: bool = False
+
+
+@router.get("/security/status")
+def get_security_status() -> dict:
+    """Security at a glance — no secrets, no token values, ever."""
+    enc = security.encryption_status()
+    counts = data_counts()
+    return {
+        "app": "digital-you",
+        "version": "1.0.0",
+        "phase": "10",
+        "encryption_enabled": enc["enabled"],
+        "encryption_key_source": enc["key_source"],
+        "encryption_key_file_exists": enc["key_file_exists"],
+        "backup_available": sum(counts.values()) > 0,
+        "data_counts": counts,
+        "rate_limit_max_requests": security.rate_limiter.max_requests,
+        "rate_limit_window_seconds": security.rate_limiter.window_seconds,
+        "security_cache_ttl_seconds": settings.security_cache_ttl_seconds,
+        "max_request_bytes": settings.max_request_bytes,
+        "tokens_stored": len(security.list_token_names()),
+        "security_audit_events": security.count_security_events(),
+    }
+
+
+@router.get("/security/audit")
+def get_security_audit(limit: int = 100) -> dict:
+    """Security audit log, newest first. Actions only — no values,
+    no message bodies."""
+    return {"audit": security.list_security_events(limit=max(1, min(limit, 500)))}
+
+
+@router.get("/security/tokens")
+def get_stored_tokens() -> dict:
+    """Stored token *names* only. Values are never listed or returned."""
+    return {"tokens": security.list_token_names()}
+
+
+@router.post("/security/tokens", status_code=201)
+def store_a_token(req: TokenStoreRequest) -> dict:
+    """Store one token, encrypted at rest (Fernet, 0600 file). The
+    value is never logged and never returned."""
+    try:
+        result = security.store_token(req.name, req.value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    security.log_security_event("token_stored", f"name={result['name']}")
+    return result
+
+
+@router.delete("/security/tokens/{name}")
+def delete_a_token(name: str) -> dict:
+    if not security.delete_token(name):
+        raise HTTPException(status_code=404, detail="token not found")
+    security.log_security_event("token_deleted", f"name={name}")
+    return {"deleted": name}
+
+
+@router.post("/backup/export")
+def export_backup() -> Response:
+    """Download a local JSON backup: memories, personality samples,
+    responder settings, reminders, documents, video metadata. It
+    never contains tokens or secrets (keys are scrubbed at any depth).
+    Keep the file somewhere safe — it holds your own data in plain
+    text. Rate-limited (sensitive endpoint)."""
+    payload = build_backup()
+    filename = (
+        "digital-you-backup-"
+        + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        + ".json"
+    )
+    security.log_security_event(
+        "backup_export", f"memories={len(payload['memories'])} samples={len(payload['personality_samples'])}"
+    )
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/backup/import")
+def import_a_backup(req: BackupImportRequest) -> dict:
+    """Restore a backup (merge — re-importing never doubles memories).
+    Requires ``{"confirm": true}``; without it, 400 and nothing
+    changes. A bad format or version is 400 too. Video *files* are
+    not in a backup (metadata only), so videos are reported as
+    ``videos_noted``, not restored."""
+    try:
+        counts = import_backup(req.backup, req.confirm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "format": BACKUP_FORMAT,
+        "version": BACKUP_VERSION,
+        "imported": counts,
+        "note": "Video files are not in a backup — only their metadata. Re-add videos from the phone if needed.",
+    }
+
+
+@router.delete("/data/erase")
+def erase_data(req: EraseRequest) -> dict:
+    """Delete ALL local user data (memories, personality, videos,
+    responder data, tasks, reminders, documents, audit logs).
+    Requires ``{"confirm": true}``; without it, 400 and nothing is
+    deleted. Tokens and the encryption key are kept — delete them
+    explicitly in Settings for a full reset."""
+    try:
+        return erase_all_data(req.confirm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

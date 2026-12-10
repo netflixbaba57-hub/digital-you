@@ -26,6 +26,7 @@ import re
 from collections import Counter
 
 from database.db import get_connection, init_db
+from services.security import decrypt_text, encrypt_text
 
 # --- Style signals ----------------------------------------------------------
 
@@ -206,14 +207,20 @@ def analyse_samples(samples: list[str]) -> dict:
 
 
 def add_sample(text: str) -> dict:
-    """Store one of the user's own messages. Raises ValueError if too short."""
+    """Store one of the user's own messages. Raises ValueError if too short.
+
+    Phase 10: the sample is stored *encrypted* at rest (Fernet, key in
+    ``DIGITAL_YOU_KEY`` or ``storage/.digital-you.key``). The profile is
+    computed from the decrypted text, so nothing about the API changes.
+    """
     clean = (text or "").strip()
     if len(clean) < MIN_SAMPLE_LENGTH:
         raise ValueError(f"sample too short (minimum {MIN_SAMPLE_LENGTH} characters)")
     init_db()
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO personality_samples (content) VALUES (?)", (clean,)
+            "INSERT INTO personality_samples (content) VALUES (?)",
+            (encrypt_text(clean),),
         )
         conn.commit()
         sample_id = cur.lastrowid
@@ -227,7 +234,12 @@ def list_samples(limit: int = 100) -> list[dict]:
         rows = conn.execute(
             "SELECT * FROM personality_samples ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["content"] = decrypt_text(d["content"])
+        out.append(d)
+    return out
 
 
 def get_profile() -> dict:
@@ -237,7 +249,7 @@ def get_profile() -> dict:
         rows = conn.execute(
             "SELECT content FROM personality_samples ORDER BY id ASC"
         ).fetchall()
-    return analyse_samples([r["content"] for r in rows])
+    return analyse_samples([decrypt_text(r["content"]) for r in rows])
 
 
 def reset_profile(confirm: bool) -> dict:

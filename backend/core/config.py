@@ -63,6 +63,22 @@ class Settings(BaseSettings):
     memory_duplicate_threshold: float = 0.85
     memory_search_threshold: float = 0.20
     memory_embedding_dim: int = 256
+    # Security (Phase 10). Fernet key for encryption at rest: either set
+    # DIGITAL_YOU_KEY in .env (generate one — see docs/PHASE-10.md) or
+    # leave empty and the backend generates storage/.digital-you.key
+    # (0600) on first use. Never commit the key or the key file.
+    digital_you_key: str = ""
+    # Rate limiting for the sensitive endpoints (security / chat /
+    # backup / erase): max requests per IP per window.
+    rate_limit_max_requests: int = 300
+    rate_limit_window_seconds: int = 60
+    # TTL (seconds) for the in-memory caches of /api/status and memory
+    # search. Writes invalidate the memory cache; a few seconds of
+    # staleness on status is harmless (it is the user's own local data).
+    security_cache_ttl_seconds: int = 5
+    # Largest request body the backend accepts (video uploads are up to
+    # VIDEO_MAX_UPLOAD_MB, so this must stay above that).
+    max_request_bytes: int = 110 * 1024 * 1024
     storage_dir: str = "./storage"
     host: str = "0.0.0.0"
     port: int = 8000

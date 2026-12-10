@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/conversation_screen.dart';
 import 'screens/home_screen.dart';
@@ -7,13 +8,61 @@ import 'screens/memory_screen.dart';
 import 'screens/responder_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/video_screen.dart';
+import 'services/auth_service.dart';
 
 void main() {
   runApp(const DigitalYouApp());
 }
 
-class DigitalYouApp extends StatelessWidget {
+/// Phase 10: when the biometric lock is on (Settings → Security), the
+/// app starts on a lock screen and only shows the main shell after a
+/// successful fingerprint / face / device-PIN check. If the device
+/// cannot authenticate at all, the lock screen offers to continue
+/// without the lock instead of stranding the user — see AuthService.
+class DigitalYouApp extends StatefulWidget {
   const DigitalYouApp({super.key});
+
+  @override
+  State<DigitalYouApp> createState() => _DigitalYouAppState();
+}
+
+class _DigitalYouAppState extends State<DigitalYouApp> {
+  bool _checking = true;
+  bool _locked = false;
+  String _lockNote = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLock();
+  }
+
+  Future<void> _checkLock() async {
+    bool lockOn = false;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      lockOn = prefs.getBool('biometric_lock') ?? false;
+    } catch (_) {
+      // No stored preference readable (e.g. widget test) — start unlocked.
+      lockOn = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _locked = lockOn;
+      _checking = false;
+    });
+    if (lockOn) await _unlock();
+  }
+
+  Future<void> _unlock() async {
+    final bool ok = await AuthService.authenticate();
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _locked = false);
+    } else {
+      setState(() => _lockNote = 'Unlock failed or cancelled — try again, or continue without the lock.');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +73,49 @@ class DigitalYouApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
         useMaterial3: true,
       ),
-      home: const MainShell(),
+      home: _checking
+          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          : _locked
+              ? LockScreen(note: _lockNote, onUnlock: _unlock, onSkip: () => setState(() => _locked = false))
+              : const MainShell(),
+    );
+  }
+}
+
+/// Lock screen shown at startup when the biometric lock is on.
+class LockScreen extends StatelessWidget {
+  const LockScreen({super.key, required this.note, required this.onUnlock, required this.onSkip});
+
+  final String note;
+  final VoidCallback onUnlock;
+  final VoidCallback onSkip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(Icons.fingerprint, size: 64),
+              const SizedBox(height: 16),
+              const Text('Digital You is locked', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              const Text('Unlock with your fingerprint, face, or device PIN to continue.', textAlign: TextAlign.center),
+              if (note.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 12),
+                Text(note, textAlign: TextAlign.center),
+              ],
+              const SizedBox(height: 24),
+              FilledButton.icon(onPressed: onUnlock, icon: const Icon(Icons.fingerprint), label: const Text('Unlock')),
+              const SizedBox(height: 8),
+              TextButton(onPressed: onSkip, child: const Text('Continue without unlocking')),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

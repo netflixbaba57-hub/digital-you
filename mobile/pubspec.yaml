@@ -1,7 +1,7 @@
 name: digital_you
-description: "Digital You — standalone, self-hosted personal AI (Phase 9)."
+description: "Digital You — standalone, self-hosted personal AI (Phase 10)."
 publish_to: "none"
-version: 0.9.0+1
+version: 1.0.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -21,6 +21,10 @@ dependencies:
   # upload to the backend. Only videos the user owns / is authorised
   # to use — the app never downloads online videos.
   image_picker: ^1.1.2
+  # Security (Phase 10): biometric / device-credential unlock.
+  # Graceful when the device has no biometrics enrolled — see
+  # lib/services/auth_service.dart. Not tested on a real device here.
+  local_auth: ^2.3.0
 
 dev_dependencies:
   flutter_test:

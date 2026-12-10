@@ -4,9 +4,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Phase 10: biometric / device-credential unlock (local_auth). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Phase 1 connects over plain HTTP to your own PC on your LAN.
          Cleartext is scoped to the local network only; do not expose this
-         backend to the internet. HTTPS / auth arrive in Phase 10. -->
+         backend to the internet. Phase 10 adds security headers, rate
+         limiting, encryption at rest and backup — but still no HTTPS, so
+         keep the backend behind your home LAN. -->
     <application
         android:label="digital_you"
         android:name="${applicationName}"

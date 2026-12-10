@@ -1,7 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/api_service.dart';
+import '../services/auth_service.dart';
 
 /// Settings — backend URL, security notes. Biometrics / encryption: Phase 10.
 class SettingsScreen extends StatefulWidget {
@@ -14,10 +19,17 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _sampleController = TextEditingController();
+  final TextEditingController _importPathController = TextEditingController();
   String _saved = '';
   PersonalityProfile _profile = PersonalityProfile.empty();
   String _profileNote = 'Loading personality…';
   String _styleResult = '';
+  // Phase 10: security.
+  SecurityStatus? _security;
+  String _securityNote = 'Loading security status…';
+  bool _lockOn = false;
+  String _biometricNote = '';
+  String _backupNote = '';
 
   @override
   void initState() {
@@ -33,6 +45,143 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() => _saved = url);
     }
     await _loadProfile();
+    await _loadSecurity();
+  }
+
+  /// Phase 10: security status from the backend + the local lock switch.
+  Future<void> _loadSecurity() async {
+    final prefs = await SharedPreferences.getInstance();
+    final bool lockOn = prefs.getBool('biometric_lock') ?? false;
+    try {
+      final SecurityStatus status = await ApiService(baseUrl: _urlController.text.trim().isEmpty ? null : _urlController.text.trim()).getSecurityStatus();
+      if (mounted) {
+        setState(() {
+          _security = status;
+          _securityNote = status.summary;
+          _lockOn = lockOn;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _securityNote = 'Security status unavailable — backend not reachable ($e)';
+          _lockOn = lockOn;
+        });
+      }
+    }
+    final ({bool available, String reason}) check = await AuthService.canAuthenticate();
+    if (mounted) setState(() => _biometricNote = check.reason);
+  }
+
+  /// Turning the lock on needs one successful unlock first, so a
+  /// stranger cannot lock the owner out of their own app.
+  Future<void> _toggleLock(bool value) async {
+    if (value) {
+      final bool ok = await AuthService.authenticate(reason: 'Turn on the app lock');
+      if (!ok) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unlock failed — lock was not turned on.')));
+        return;
+      }
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('biometric_lock', value);
+    if (mounted) setState(() => _lockOn = value);
+  }
+
+  Future<void> _testBiometrics() async {
+    final bool ok = await AuthService.authenticate(reason: 'Test your unlock');
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok ? 'Unlock worked.' : 'Unlock failed or was cancelled.')));
+    }
+  }
+
+  /// Phase 10: download the backup JSON and save it in the app's
+  /// documents folder on the phone. The file holds your own data in
+  /// plain text (never tokens) — keep it somewhere safe.
+  Future<void> _exportBackup() async {
+    try {
+      final Map<String, dynamic> backup = await ApiService(baseUrl: _urlController.text.trim()).exportBackup();
+      final Directory dir = await getApplicationDocumentsDirectory();
+      final String name = 'digital-you-backup-${DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first}.json';
+      final File file = File('${dir.path}/$name');
+      await file.writeAsString(jsonEncode(backup));
+      if (mounted) {
+        setState(() {
+          _backupNote = 'Backup saved: ${file.path} (${(backup['memories'] as List).length} memories, ${(backup['personality_samples'] as List).length} samples).';
+          _importPathController.text = file.path;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Backup exported.')));
+      }
+      await _loadSecurity();
+    } catch (e) {
+      if (mounted) setState(() => _backupNote = 'Backup export failed: $e');
+    }
+  }
+
+  /// Phase 10: restore from a backup file. The path defaults to the
+  /// last export. Import merges — re-importing never doubles memories.
+  Future<void> _importBackup() async {
+    final String path = _importPathController.text.trim();
+    if (path.isEmpty) {
+      if (mounted) setState(() => _backupNote = 'Enter the backup file path first (export a backup to fill it in).');
+      return;
+    }
+    final bool? yes = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Restore backup?'),
+        content: const Text('This merges the backup into your current data. Memories are de-duplicated; nothing is overwritten blindly.'),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Restore')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    try {
+      final String raw = await File(path).readAsString();
+      final Map<String, dynamic> backup = jsonDecode(raw) as Map<String, dynamic>;
+      final Map<String, dynamic> result = await ApiService(baseUrl: _urlController.text.trim()).importBackup(backup, confirm: true);
+      if (mounted) {
+        setState(() => _backupNote = 'Backup restored: ${result['imported']}');
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Backup restored.')));
+      }
+      await _loadSecurity();
+    } catch (e) {
+      if (mounted) setState(() => _backupNote = 'Backup restore failed: $e');
+    }
+  }
+
+  /// Phase 10: erase ALL local data on the backend. Two confirmations,
+  /// no undo. Tokens and the encryption key are kept (delete them
+  /// explicitly if you want a full reset).
+  Future<void> _eraseData() async {
+    final bool? yes = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Erase all my data?'),
+        content: const Text('This deletes every memory, personality sample, video, message, reminder and document on the backend. There is no undo.'),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Erase everything')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    try {
+      final Map<String, dynamic> result = await ApiService(baseUrl: _urlController.text.trim()).eraseAllData(confirm: true);
+      if (mounted) {
+        setState(() {
+          _backupNote = 'All data erased: ${result['deleted']}';
+          _profile = PersonalityProfile.empty();
+          _profileNote = _profile.summary;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All local data erased.')));
+      }
+      await _loadSecurity();
+    } catch (e) {
+      if (mounted) setState(() => _backupNote = 'Erase failed: $e');
+    }
   }
 
   Future<void> _loadProfile() async {
@@ -110,6 +259,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void dispose() {
     _urlController.dispose();
     _sampleController.dispose();
+    _importPathController.dispose();
     super.dispose();
   }
 
@@ -162,15 +312,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           if (_styleResult.isNotEmpty) Text('Style test reply: $_styleResult'),
           const Divider(height: 32),
-          const ListTile(
-            leading: Icon(Icons.security),
-            title: Text('Security'),
-            subtitle: Text('Biometric lock, encryption and backup arrive in Phase 10. Your data stays on your own PC.'),
+          const Text('Security', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Text(_securityNote),
+          if (_biometricNote.isNotEmpty) Text(_biometricNote),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            title: const Text('Lock app with biometrics'),
+            subtitle: const Text('Fingerprint / face / device PIN on startup. Turning it on needs one unlock first.'),
+            value: _lockOn,
+            onChanged: _toggleLock,
           ),
+          OutlinedButton(onPressed: _testBiometrics, child: const Text('Test my unlock')),
+          const SizedBox(height: 16),
+          const Text('Backup & data', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          const Text('Backups are local JSON files on your phone — memories, personality, settings, reminders, documents. They never contain tokens or secrets. Keep the file somewhere safe.'),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              FilledButton(onPressed: _exportBackup, child: const Text('Export backup')),
+              const SizedBox(width: 8),
+              OutlinedButton(onPressed: _importBackup, child: const Text('Restore backup')),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _importPathController,
+            decoration: const InputDecoration(
+              labelText: 'Backup file path (filled in after an export)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (_backupNote.isNotEmpty) ...<Widget>[const SizedBox(height: 8), Text(_backupNote)],
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: _eraseData,
+            child: const Text('Erase all my data…', style: TextStyle(color: Colors.red)),
+          ),
+          const Divider(height: 32),
           const ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('About'),
-            subtitle: Text('Digital You v0.4.0 — Phase 4. Free / open-source only, no paid AI APIs.'),
+            subtitle: Text('Digital You v1.0.0 — Phase 10. Free / open-source only, no paid AI APIs. Data stays on your own PC.'),
           ),
         ],
       ),

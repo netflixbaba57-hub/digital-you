@@ -1,39 +1,108 @@
-"""Digital You backend — Phase 8.
+"""Digital You backend — Phase 10.
 
 FastAPI app: /health, /api/status, /api/chat, /api/memory, /api/voice/*,
-/api/personality/*, /api/videos/*, /api/integrations/*.
-Chat talks to a local Ollama server when one is reachable; when it is not,
-the brain returns a clearly-labelled local fallback reply — never a fake AI answer.
-Voice (Phase 3) is local Whisper STT / Piper TTS; both fail soft with a clear
-message when the tool or model is not installed. Memory is SQLite + local
-hashing embeddings in Phase 5 (PostgreSQL + pgvector is the later scale-up).
-Personality (Phase 4) learns the user's writing style from his own samples, stored locally only — the AI never
-claims to be literally the user and never commits to anything.
-Video learning (Phase 6): the phone uploads videos it owns; ffmpeg extracts
-audio, local Whisper transcribes, Ollama (or an honestly-labelled extractive
-summary) summarises, and the result is indexed in memory as 'educational'.
-Communication integrations (Phase 7): official APIs only — WhatsApp Business
-Cloud, Telegram Bot, Gmail OAuth, Messenger Platform, Instagram Messaging —
-draft-only by default, sending double-gated (explicit approval + *_ENABLED).
-No paid APIs, no external API keys, no secrets in code.
-Personal AI responder (Phase 9): four modes, template replies only,
+/api/personality/*, /api/videos/*, /api/integrations/*, /api/responder/*,
+/api/tasks/*, /api/documents/*, /api/security/*, /api/backup/*,
+/api/data/erase. Chat talks to a local Ollama server when one is
+reachable; when it is not, the brain returns a clearly-labelled local
+fallback reply — never a fake AI answer. Voice (Phase 3) is local
+Whisper STT / Piper TTS; both fail soft with a clear message when the
+tool or model is not installed. Memory is SQLite + local hashing
+embeddings in Phase 5 (PostgreSQL + pgvector is the later scale-up).
+Personality (Phase 4) learns the user's writing style from his own
+samples, stored locally only — the AI never claims to be literally
+the user and never commits to anything. Samples are encrypted at
+rest from Phase 10 (Fernet; see services/security.py).
+Video learning (Phase 6): the phone uploads videos it owns; ffmpeg
+extracts audio, local Whisper transcribes, Ollama (or an honestly-
+labelled extractive summary) summarises, and the result is indexed
+in memory as 'educational'.
+Communication integrations (Phase 7): official APIs only — WhatsApp
+Business Cloud, Telegram Bot, Gmail OAuth, Messenger Platform,
+Instagram Messaging — draft-only by default, sending double-gated
+(explicit approval + *_ENABLED). No paid APIs, no external API keys,
+no secrets in code.
+Personal AI responder (Phase 8): four modes, template replies only,
 never confirms a meeting or a payment, never discloses private info;
-sending is double-gated (Phase 7) and needs an explicit approval.
+sending is double-gated via Phase 7 and needs an explicit approval.
+Advanced intelligence (Phase 9): multi-step tasks, follow-ups,
+multilingual replies, documents, scheduling, ranked notifications —
+ranking only, no push daemon.
+Security & optimisation (Phase 10): encryption at rest (Fernet) for
+sensitive fields, encrypted token storage, security headers, request
+size limits, per-IP rate limiting on the sensitive endpoints, TTL
+caching for frequent reads, local backup export / import, and a
+confirmed erase-all-data endpoint. Video processing stays
+synchronous-but-bounded (no Celery / background jobs yet — documented
+in docs/PHASE-10.md, not claimed).
 """
 
 from __future__ import annotations
 
-import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from contextlib import asynccontextmanager
-
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from api.routes import router
 from core.config import settings
 from database.db import init_db
+from services.security import rate_limiter
+
+APP_VERSION = "1.0.0"
+APP_PHASE = "10"
+
+# Endpoints where abuse matters (brain, backup, erase, security):
+# rate-limited per client IP. Ordinary reads (memory list, videos,
+# status) are not throttled — the phone polls them often.
+RATE_LIMITED_PREFIXES = ("/api/security/", "/api/chat", "/api/backup/", "/api/data/")
+
+
+class SecurityMiddleware(BaseHTTPMiddleware):
+    """Security headers on every response, a request-size cap, and
+    per-IP rate limiting on the sensitive endpoints.
+
+    Headers: no MIME sniffing, no framing, no referrer leakage, and
+    ``no-store`` on API responses (the phone must not cache personal
+    data in a shared cache). This is a LAN service, not a public
+    server — the headers are defence in depth, not a substitute for
+    keeping it behind the home network.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        # Request-size cap (413 before the body is read in full).
+        length = request.headers.get("content-length")
+        if length is not None:
+            try:
+                if int(length) > settings.max_request_bytes:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "detail": f"request too large (max {settings.max_request_bytes} bytes)"
+                        },
+                    )
+            except ValueError:
+                pass
+        # Rate limiting on the sensitive endpoints only.
+        path = request.url.path
+        if any(path == p.rstrip("/") or path.startswith(p) for p in RATE_LIMITED_PREFIXES):
+            client_ip = request.client.host if request.client else "unknown"
+            if not rate_limiter.allow(client_ip):
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "rate limit exceeded — slow down and try again in a minute"},
+                )
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = "default-src 'self'"
+        if path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
 
 @asynccontextmanager
@@ -43,7 +112,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Digital You", version="0.9.0", description="Local-first personal AI backend (Phase 9).", lifespan=lifespan)
+app = FastAPI(title="Digital You", version=APP_VERSION, description="Local-first personal AI backend (Phase 10).", lifespan=lifespan)
 
 # LAN access: the phone app connects over the local network.
 # This is a local-network service, not a public server — keep it behind your home LAN.
@@ -54,11 +123,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(SecurityMiddleware)
 
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "app": "digital-you", "version": "0.9.0"}
+    return {"status": "ok", "app": "digital-you", "version": APP_VERSION}
 
 
 app.include_router(router, prefix="/api")

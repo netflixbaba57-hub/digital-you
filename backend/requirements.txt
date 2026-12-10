@@ -6,6 +6,8 @@ httpx==0.28.1
 sqlalchemy==2.0.36
 pytest==8.3.4
 python-multipart==0.0.20
+cryptography==44.0.0
+# Phase 10: Fernet encryption at rest (sensitive fields + token store).
 # Voice tools (Whisper STT + Piper TTS) are OPTIONAL and live in
 # requirements-voice.txt — they are not installed with the core backend,
 # so a failed voice install can never break chat/memory. See that file.

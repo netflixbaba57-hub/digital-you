@@ -730,6 +730,57 @@ class ApiService {
     if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
     return (jsonDecode(r.body) as Map<String, dynamic>)['reply'] as String? ?? '';
   }
+
+  // --- Security, backup & erase (Phase 10) --------------------------------
+  // Local only. The backup is the user's own data as JSON — it never
+  // contains tokens or secrets. Erase needs an explicit confirm and
+  // deletes everything on the backend; there is no undo.
+
+  Future<SecurityStatus> getSecurityStatus() async {
+    final http.Response r = await http.get(_uri('/api/security/status')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return SecurityStatus.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<List<Map<String, dynamic>>> getSecurityAudit({int limit = 50}) async {
+    final http.Response r = await http.get(_uri('/api/security/audit?limit=$limit')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return ((jsonDecode(r.body) as Map<String, dynamic>)['audit'] as List<dynamic>)
+        .map((dynamic e) => e as Map<String, dynamic>)
+        .toList();
+  }
+
+  /// Downloads the backup JSON. The caller saves it to a file
+  /// (Settings uses path_provider's documents directory).
+  Future<Map<String, dynamic>> exportBackup() async {
+    final http.Response r = await http.post(_uri('/api/backup/export')).timeout(const Duration(seconds: 60));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> importBackup(Map<String, dynamic> backup, {bool confirm = false}) async {
+    final http.Response r = await http
+        .post(
+          _uri('/api/backup/import'),
+          headers: <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, dynamic>{'backup': backup, 'confirm': confirm}),
+        )
+        .timeout(const Duration(seconds: 60));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}: ${r.body}');
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> eraseAllData({bool confirm = false}) async {
+    final http.Response r = await http
+        .delete(
+          _uri('/api/data/erase'),
+          headers: <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, bool>{'confirm': confirm}),
+        )
+        .timeout(const Duration(seconds: 30));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}: ${r.body}');
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
 }
 
 /// One multi-step task run (Phase 9): the plan the backend ran, each
@@ -785,4 +836,50 @@ class NotificationItem {
   final String? detail;
   final String priority;
   final int score;
+}
+
+/// Security status (Phase 10): encryption state, backup availability,
+/// rate-limit + cache config, token/audit counts. No secrets, no
+/// token values — the backend never sends them.
+class SecurityStatus {
+  const SecurityStatus({
+    required this.encryptionEnabled,
+    required this.encryptionKeySource,
+    required this.encryptionKeyFileExists,
+    required this.backupAvailable,
+    required this.dataCounts,
+    required this.rateLimitMaxRequests,
+    required this.rateLimitWindowSeconds,
+    required this.tokensStored,
+    required this.securityAuditEvents,
+  });
+
+  factory SecurityStatus.fromJson(Map<String, dynamic> json) => SecurityStatus(
+        encryptionEnabled: json['encryption_enabled'] as bool? ?? false,
+        encryptionKeySource: json['encryption_key_source'] as String? ?? 'file',
+        encryptionKeyFileExists: json['encryption_key_file_exists'] as bool? ?? false,
+        backupAvailable: json['backup_available'] as bool? ?? false,
+        dataCounts: (json['data_counts'] as Map<String, dynamic>? ?? const <String, dynamic>{})
+            .map((String k, dynamic v) => MapEntry<String, int>(k, (v as num?)?.toInt() ?? 0)),
+        rateLimitMaxRequests: (json['rate_limit_max_requests'] as num?)?.toInt() ?? 0,
+        rateLimitWindowSeconds: (json['rate_limit_window_seconds'] as num?)?.toInt() ?? 0,
+        tokensStored: (json['tokens_stored'] as num?)?.toInt() ?? 0,
+        securityAuditEvents: (json['security_audit_events'] as num?)?.toInt() ?? 0,
+      );
+
+  final bool encryptionEnabled;
+  final String encryptionKeySource;
+  final bool encryptionKeyFileExists;
+  final bool backupAvailable;
+  final Map<String, int> dataCounts;
+  final int rateLimitMaxRequests;
+  final int rateLimitWindowSeconds;
+  final int tokensStored;
+  final int securityAuditEvents;
+
+  String get summary {
+    final int total = dataCounts.values.fold<int>(0, (int a, int b) => a + b);
+    return 'Encryption ${encryptionEnabled ? 'on' : 'off'} (key: $encryptionKeySource)'
+        ' • $total items stored • $tokensStored tokens • $securityAuditEvents audit events';
+  }
 }

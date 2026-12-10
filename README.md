@@ -1,4 +1,4 @@
-# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6 + Phase 7 + Phase 8 + Phase 9
+# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6 + Phase 7 + Phase 8 + Phase 9 + Phase 10
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -157,6 +157,14 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 - Multi-step tasks: `POST /api/tasks/run` plans a complex instruction into ordered steps (video search → explain → memory search → draft message), runs them with the Phase 5/6/2 services, and returns one combined answer with per-step status. Follow-ups ("us video ke baare me aur batao") resolve against conversation history; language is detected (English / Roman Urdu) and the answer is written in that language; fuzzy search finds "colour" from "colur".
 - Documents: upload a .txt/.md file you own and ask about it (extractive answers; .pdf is refused honestly — no PDF parsing in this phase). Reminders are stored local notes for an ISO time — **no background daemon / push in this phase**, they only show in the ranked notifications list (`GET /api/notifications`) while the backend runs. Chat has a "Multi-step task" switch showing the plan steps; Home has a Notifications card.
 - Backend tests: **234 passed, 0 failed** (`pytest tests -v`). Live roadmap example ran end-to-end on a fresh server (4 steps done). No live Ollama answer and no Flutter build on this Linux VM — both need loly's PC + phone. See `docs/PHASE-9.md`.
+
+## Phase 10 — Security & optimisation (done, see `docs/PHASE-10.md`)
+
+- Encryption at rest (Fernet): personality samples are stored encrypted (`enc1:` values, key from `DIGITAL_YOU_KEY` or auto-generated `storage/.digital-you.key`, 0600); tokens live as encrypted files under `storage/tokens/` and only their *names* are ever listed. Memory content is deliberately not encrypted (semantic search needs plaintext) — see `docs/PHASE-10.md` for the trade-off.
+- Security headers on every response, 110 MB request-size cap (413), per-IP rate limiting on the sensitive endpoints (300 / 60 s, configurable), TTL caching for `/api/status` + memory search (writes invalidate), and a security audit log (actions only — no values, no bodies).
+- Backup export (`POST /api/backup/export`, local JSON download — never tokens/secrets), merge import (`POST /api/backup/import`, needs `confirm: true`), and erase-all-data (`DELETE /api/data/erase`, needs `confirm: true`, reports per-table counts). `GET /api/security/status` shows encryption, backup, rate-limit and counts.
+- Mobile: biometric lock on startup (Settings → Security, `local_auth`, graceful when the device has no biometrics), backup export/restore + erase buttons in Settings, and an orange Offline banner on Home when the backend is unreachable. Still no HTTPS — plain HTTP on the LAN only, keep the backend off the internet. No background jobs / Celery yet — video processing stays synchronous-but-bounded.
+- Backend tests: **249 passed, 0 failed** (`pytest tests -v`, Phase 10: 15 new). Live test on a fresh server: export → import round-trip restored a deleted memory, erase wiped everything (only the `data_erased` audit row left), key + token files are 0600, headers present. No Flutter build, no biometric test on a real device, no iOS build, no battery test — all need loly's PC + phone. See `docs/PHASE-10.md`.
 
 ## Project structure
 

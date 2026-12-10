@@ -129,6 +129,19 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: <Widget>[
+            // Phase 10: offline banner — when the backend is unreachable
+            // the app says so plainly and keeps showing whatever local /
+            // cached data it already has instead of a blank screen.
+            if (!_status.startsWith('Backend connected'))
+              Card(
+                color: Colors.orange.shade100,
+                child: const ListTile(
+                  leading: Icon(Icons.wifi_off, color: Colors.orange),
+                  title: Text('Offline — backend not reachable'),
+                  subtitle: Text('You are offline. Chat, voice and new learning need the backend on your PC. Saved memories and videos already on this phone stay visible.'),
+                ),
+              ),
+            if (!_status.startsWith('Backend connected')) const SizedBox(height: 8),
             Card(
               child: ListTile(
                 leading: Icon(
