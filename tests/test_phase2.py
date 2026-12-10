@@ -188,9 +188,12 @@ def test_chat_fallback_memory_search():
 
 
 def test_chat_fallback_video_and_reminder_honest():
+    # Phase 6: video learning now exists — with no matching learned video
+    # the reply honestly says nothing was found and to upload one first.
     r = client.post("/api/chat", json={"message": "find the video about business"})
     assert r.json()["intent"] == "find_video"
-    assert "Phase 6" in r.json()["reply"]
+    assert "nahi mila" in r.json()["reply"]
+    assert "upload" in r.json()["reply"].lower()
     r = client.post("/api/chat", json={"message": "remind me to call tomorrow"})
     assert r.json()["intent"] == "set_reminder"
     assert "save nahi hua" in r.json()["reply"]
@@ -213,7 +216,7 @@ def test_status_phase2():
     r = client.get("/api/status")
     assert r.status_code == 200
     body = r.json()
-    assert body["phase"] == "5"
+    assert body["phase"] == "6"
     assert body["ollama_model"] == "llama3.1:8b"
     assert body["ollama_reachable"] is False
     assert body["brain_max_history"] == 10

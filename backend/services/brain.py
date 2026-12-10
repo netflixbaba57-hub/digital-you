@@ -4,8 +4,8 @@ Pipeline for every chat message:
   1. Classify intent locally (services/intent.py — no external call).
   2. Pick a tool by intent (memory_search / video_search / reminder / none).
   3. Gather tool context (Phase 5: semantic search over SQLite memories
-     for ask_memory / general questions; video_search is a Phase 6 stub
-     that says so honestly).
+     for ask_memory / general questions; Phase 6: search over learned
+     videos for find_video questions).
   4. If Ollama is reachable, send system prompt + last N history turns +
      tool context to the local model and return its reply (source "ollama").
   5. If Ollama is down, answer deterministically from local rules
@@ -52,6 +52,24 @@ def _retrieve_memories(message: str, limit: int = 3) -> tuple[str, list[int]]:
     return "Relevant memories the user stored earlier:\n" + "\n".join(lines), [m["id"] for m in hits]
 
 
+def _retrieve_videos(message: str) -> str:
+    """Phase 6: search learned videos for find_video questions."""
+    try:
+        from services.video import search_videos
+    except Exception:
+        return ""
+    hits = search_videos(message, limit=3)
+    if not hits:
+        return ""
+    lines = []
+    for v in hits:
+        lines.append(
+            f"- Video '{v['title']}' (id {v['id']}): {v.get('summary') or 'no summary yet'} "
+            f"Key points: {'; '.join(v.get('key_points') or [])}"
+        )
+    return "Videos the user has taught the AI:\n" + "\n".join(lines)
+
+
 def _fallback_reply(message: str, result: IntentResult, context: str) -> str:
     """Deterministic local reply used only when Ollama is unreachable."""
     tag = "[fallback — Ollama not reachable, local reply]"
@@ -81,9 +99,12 @@ def _fallback_reply(message: str, result: IntentResult, context: str) -> str:
             "Memory screen se pehle kuch save karein, phir main use dhoond sakta hoon."
         )
     if result.intent == "find_video":
+        if context:
+            return f"{tag} Aapke videos mein ye mila:\n{context}"
         return (
-            f"{tag} Video learning abhi nahi bana — ye Phase 6 ka kaam hai. "
-            "Is liye main abhi koi video dhoond ya samajh nahi sakta."
+            f"{tag} Aapke seekhe hue videos mein is bare mein kuch nahi mila. "
+            "Videos screen se pehle koi video upload karein, phir main uske "
+            "bare mein bata sakta hoon."
         )
     if result.intent == "set_reminder":
         return (
@@ -118,6 +139,9 @@ def answer(
     # stored fact may answer. Greetings / time / status need no memory.
     if result.intent in ("ask_memory", "general_chat"):
         context, memory_ids = _retrieve_memories(message)
+    # Phase 6: find_video questions search the learned videos, not memory.
+    if result.intent == "find_video":
+        context = _retrieve_videos(message)
 
     ollama = client or default_client
     model = getattr(ollama, "model", settings.ollama_model)

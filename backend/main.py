@@ -1,7 +1,7 @@
-"""Digital You backend — Phase 5.
+"""Digital You backend — Phase 6.
 
 FastAPI app: /health, /api/status, /api/chat, /api/memory, /api/voice/*,
-/api/personality/*.
+/api/personality/*, /api/videos/*.
 Chat talks to a local Ollama server when one is reachable; when it is not,
 the brain returns a clearly-labelled local fallback reply — never a fake AI answer.
 Voice (Phase 3) is local Whisper STT / Piper TTS; both fail soft with a clear
@@ -9,6 +9,9 @@ message when the tool or model is not installed. Memory is SQLite + local
 hashing embeddings in Phase 5 (PostgreSQL + pgvector is the later scale-up).
 Personality (Phase 4) learns the user's writing style from their own samples, stored locally only — the AI never
 claims to be literally the user and never commits to anything.
+Video learning (Phase 6): the phone uploads videos it owns; ffmpeg extracts
+audio, local Whisper transcribes, Ollama (or an honestly-labelled extractive
+summary) summarises, and the result is indexed in memory as 'educational'.
 No paid APIs, no external API keys, no secrets in code.
 """
 
@@ -34,7 +37,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Digital You", version="0.5.0", description="Local-first personal AI backend (Phase 5).", lifespan=lifespan)
+app = FastAPI(title="Digital You", version="0.6.0", description="Local-first personal AI backend (Phase 6).", lifespan=lifespan)
 
 # LAN access: the phone app connects over the local network.
 # This is a local-network service, not a public server — keep it behind your home LAN.
@@ -49,7 +52,7 @@ app.add_middleware(
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "app": "digital-you", "version": "0.5.0"}
+    return {"status": "ok", "app": "digital-you", "version": "0.6.0"}
 
 
 app.include_router(router, prefix="/api")

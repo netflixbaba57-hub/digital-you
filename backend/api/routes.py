@@ -34,6 +34,17 @@ POST /api/voice/transcribe -> multipart audio upload -> {text, language,
                               empty/unsupported upload, 422 when no file.
 POST /api/voice/speak      -> {"text": "..."} -> WAV audio bytes; 503
                               with a clear message when TTS is unavailable.
+
+Video learning (Phase 6, local only — own/authorised videos only, never
+downloaded from the internet):
+POST /api/videos/upload    -> multipart video -> 201 + record (status
+                              "done" or "failed" with an honest reason)
+GET  /api/videos           -> list (status, no full transcript)
+GET  /api/videos/{id}      -> full record: transcript + summary + notes
+DELETE /api/videos/{id}    -> deletes the file, the row and its memory
+POST /api/videos/{id}/ask  -> {"question": "..."} -> answer from that
+                              video's transcript/summary (Ollama when
+                              reachable, extractive quotes otherwise).
 """
 
 from __future__ import annotations
@@ -42,11 +53,12 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from core.config import settings
+from database.db import get_connection
 from services.brain import answer
 from services.memory_service import (
     VALID_CATEGORIES,
@@ -62,6 +74,16 @@ from services.personality import (
     build_personality_prompt,
     get_profile,
     reset_profile,
+)
+from services.video import (
+    ALLOWED_VIDEO_EXTENSIONS,
+    ask_video,
+    create_video_record,
+    delete_video,
+    get_video,
+    list_videos,
+    process_upload,
+    video_dir,
 )
 from services.voice import ALLOWED_EXTENSIONS, speak_text, transcribe_file, voice_status
 
@@ -101,6 +123,10 @@ class MemoryUpdateRequest(BaseModel):
     source: str | None = None
 
 
+class VideoAskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+
+
 class SpeakRequest(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
@@ -118,8 +144,8 @@ def status() -> dict:
     voice = voice_status()
     return {
         "app": "digital-you",
-        "version": "0.5.0",
-        "phase": "5",
+        "version": "0.6.0",
+        "phase": "6",
         "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
         "ollama_reachable": default_client.is_reachable(),
@@ -128,6 +154,9 @@ def status() -> dict:
         "voice_stt_available": voice["stt_available"],
         "voice_tts_available": voice["tts_available"],
         "voice_wake_word_supported": voice["wake_word_supported"],
+        "video_count": len(list_videos(limit=1000)),
+        "video_ffmpeg_available": voice["ffmpeg_available"],
+        "video_stt_available": voice["stt_available"],
     }
 
 
@@ -322,3 +351,108 @@ def speak(req: SpeakRequest) -> Response:
             "X-Voice-Model": settings.voice_tts_model,
         },
     )
+
+
+# --- Video learning (Phase 6) ------------------------------------------------
+
+
+def _safe_video_filename(name: str) -> str:
+    """Strip directories and unsafe characters from an uploaded name."""
+    base = Path(name or "video").name
+    safe = "".join(c if c.isalnum() or c in ("-", "_", ".") else "_" for c in base)
+    return safe or "video.mp4"
+
+
+@router.post("/videos/upload", status_code=201)
+def upload_video(
+    video: UploadFile = File(...), title: str | None = Form(None)
+) -> dict:
+    """Upload a video the user owns / is authorised to use.
+
+    400 for an unsupported extension, an empty file, or a file over
+    VIDEO_MAX_UPLOAD_MB. 201 with the record either way after that —
+    processing is synchronous-but-bounded, so the record's ``status``
+    is "done" when transcription + summary worked, or "failed" with
+    an honest ``error`` (e.g. faster-whisper / ffmpeg not installed,
+    or the file is not a real video). Never a 500, never a fake
+    transcript. The video file is stored under storage/videos/ and is
+    never committed to the repo.
+    """
+    filename = video.filename or ""
+    ext = Path(filename).suffix.lower()
+    if ext and ext not in ALLOWED_VIDEO_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"unsupported video format {ext!r}; use one of: {', '.join(sorted(ALLOWED_VIDEO_EXTENSIONS))}",
+        )
+    if not ext:
+        raise HTTPException(status_code=400, detail="uploaded file has no video extension")
+    max_bytes = settings.video_max_upload_mb * 1024 * 1024
+    safe_name = _safe_video_filename(filename)
+    title = (title or "").strip() or Path(safe_name).stem.replace("_", " ").replace("-", " ")
+    tmp_path: Path | None = None
+    try:
+        vdir = video_dir()
+        with tempfile.NamedTemporaryFile(dir=vdir, suffix=ext, delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            shutil.copyfileobj(video.file, tmp)
+        size = tmp_path.stat().st_size
+        if size == 0:
+            raise HTTPException(status_code=400, detail="empty video file")
+        if size > max_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail=f"video file too large (max {settings.video_max_upload_mb} MB)",
+            )
+        record = create_video_record(title, tmp_path.name, original_filename=filename)
+        # Rename the temp file to the record's id-based name for clarity.
+        final_name = f"{record['id']}_{safe_name}"
+        final_path = vdir / final_name
+        tmp_path.rename(final_path)
+        tmp_path = None
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE videos SET filename = ? WHERE id = ?",
+                (final_name, record["id"]),
+            )
+            conn.commit()
+        # Synchronous-but-bounded processing (documented: Celery/async is later).
+        return process_upload(record["id"]) or record
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+@router.get("/videos")
+def get_videos() -> dict:
+    """List learned videos (newest first). No full transcripts here —
+    use GET /api/videos/{id} for one video's detail."""
+    return {"videos": list_videos()}
+
+
+@router.get("/videos/{video_id}")
+def get_video_detail(video_id: int) -> dict:
+    record = get_video(video_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="video not found")
+    return record
+
+
+@router.delete("/videos/{video_id}")
+def remove_video(video_id: int) -> dict:
+    if not delete_video(video_id):
+        raise HTTPException(status_code=404, detail="video not found")
+    return {"deleted": video_id}
+
+
+@router.post("/videos/{video_id}/ask")
+def ask_about_video(video_id: int, req: VideoAskRequest) -> dict:
+    """Ask a question about one learned video. 404 when the video does
+    not exist; when it is not 'done' yet the reply says so honestly
+    (source 'unavailable') instead of inventing an answer."""
+    if get_video(video_id) is None:
+        raise HTTPException(status_code=404, detail="video not found")
+    result = ask_video(video_id, req.question)
+    if result is None:  # pragma: no cover - get_video above already checked
+        raise HTTPException(status_code=404, detail="video not found")
+    return result

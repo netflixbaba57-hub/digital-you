@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -104,6 +105,73 @@ class PersonalityProfile {
       : 'Not learned yet — add some of your own messages below.';
 }
 
+/// One learned video (Phase 6). `status` is "done", "failed" (with an
+/// honest `error` reason) or "processing". The list endpoint omits the
+/// full transcript; the detail endpoint includes it.
+class VideoItem {
+  const VideoItem({
+    required this.id,
+    required this.title,
+    required this.status,
+    this.filename,
+    this.durationSeconds,
+    this.fileSize,
+    this.error,
+    this.summary,
+    this.keyPoints = const <String>[],
+    this.notes = const <String>[],
+    this.transcript,
+    this.memoryId,
+    this.createdAt,
+  });
+
+  factory VideoItem.fromJson(Map<String, dynamic> json) => VideoItem(
+        id: (json['id'] as num).toInt(),
+        title: json['title'] as String? ?? 'Untitled video',
+        status: json['status'] as String? ?? 'processing',
+        filename: json['filename'] as String?,
+        durationSeconds: (json['duration_seconds'] as num?)?.toDouble(),
+        fileSize: (json['file_size'] as num?)?.toInt(),
+        error: json['error'] as String?,
+        summary: json['summary'] as String?,
+        keyPoints: (json['key_points'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
+        notes: (json['notes'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
+        transcript: json['transcript'] as String?,
+        memoryId: (json['memory_id'] as num?)?.toInt(),
+        createdAt: json['created_at'] as String?,
+      );
+
+  final int id;
+  final String title;
+  final String status;
+  final String? filename;
+  final double? durationSeconds;
+  final int? fileSize;
+  final String? error;
+  final String? summary;
+  final List<String> keyPoints;
+  final List<String> notes;
+  final String? transcript;
+  final int? memoryId;
+  final String? createdAt;
+
+  bool get isDone => status == 'done';
+  bool get isFailed => status == 'failed';
+
+  String get durationLabel {
+    if (durationSeconds == null) return '';
+    final int total = durationSeconds!.round();
+    return '${total ~/ 60}:${(total % 60).toString().padLeft(2, '0')}';
+  }
+
+  String get sizeLabel {
+    if (fileSize == null) return '';
+    if (fileSize! >= 1024 * 1024) return '${(fileSize! / (1024 * 1024)).toStringAsFixed(1)} MB';
+    if (fileSize! >= 1024) return '${(fileSize! / 1024).toStringAsFixed(0)} KB';
+    return '$fileSize B';
+  }
+}
+
 class ApiService {
   static const String backendUrlKey = 'backend_url';
   static const String defaultBaseUrl = 'http://10.0.2.2:8000';
@@ -196,6 +264,52 @@ class ApiService {
   Future<void> deleteMemory(int id) async {
     final http.Response r = await http.delete(_uri('/api/memory/$id')).timeout(const Duration(seconds: 10));
     if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+  }
+
+  // --- Video learning (Phase 6) ---------------------------------------------
+  // Upload a video the user owns / is authorised to use. The backend
+  // transcribes + summarises it locally and indexes it in memory.
+  // Processing is synchronous-but-bounded on the backend, so an upload
+  // of a long video can take a while — the timeout is generous on purpose.
+
+  Future<List<VideoItem>> listVideos() async {
+    final http.Response r = await http.get(_uri('/api/videos')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['videos'] as List<dynamic>;
+    return items.map((dynamic e) => VideoItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<VideoItem> getVideo(int id) async {
+    final http.Response r = await http.get(_uri('/api/videos/$id')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return VideoItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<VideoItem> uploadVideo(String filePath, {String? title}) async {
+    final http.MultipartRequest request = http.MultipartRequest('POST', _uri('/api/videos/upload'));
+    if (title != null && title.trim().isNotEmpty) request.fields['title'] = title.trim();
+    request.files.add(await http.MultipartFile.fromPath('video', filePath));
+    final http.StreamedResponse streamed = await request.send().timeout(const Duration(minutes: 10));
+    final http.Response r = await http.Response.fromStream(streamed);
+    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}: ${r.body}');
+    return VideoItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<void> deleteVideo(int id) async {
+    final http.Response r = await http.delete(_uri('/api/videos/$id')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+  }
+
+  Future<String> askVideo(int id, String question) async {
+    final http.Response r = await http
+        .post(
+          _uri('/api/videos/$id/ask'),
+          headers: <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, String>{'question': question}),
+        )
+        .timeout(const Duration(seconds: 120));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return (jsonDecode(r.body) as Map<String, dynamic>)['reply'] as String? ?? '';
   }
 
   // --- Personality (Phase 4) -------------------------------------------------

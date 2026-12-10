@@ -1,4 +1,4 @@
-# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5
+# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -23,14 +23,19 @@ No paid AI APIs, no external API keys, no subscriptions for the core system.
 - **Memory:** SQLite + local hashing embeddings in Phase 5 (semantic
   search, categories, duplicate merge, source references; PostgreSQL +
   pgvector is the later scale-up, same API).
+- **Video learning:** Phase 6 — upload a video you own from the phone,
+  ffmpeg extracts audio, local Whisper transcribes, Ollama (or a
+  labelled extractive summary) summarises, and the result is indexed
+  in memory as `educational` so you can ask about it any time. Only
+  authorised videos — never downloads online videos.
 
-> Honest limits (Phase 5): embeddings are local hashing TF vectors, not a
-> real embedding model — paraphrases match well, but true meaning is not
-> understood (see `docs/PHASE-5.md`). A real Ollama reply using a memory
-> was **not** tested on this Linux VM (no Ollama here — mocked-Ollama +
-> fallback paths only) and the Flutter build was not run here either —
-> both need loly's PC + phone. Video learning and messaging integrations
-> are **not built yet** — they are Phases 6–8. WhatsApp / Gmail /
+> Honest limits (Phase 6): real Whisper transcription and live Ollama
+> video summaries were **not** tested on this Linux VM (no
+> faster-whisper / Ollama here — honest-failure + extractive paths
+> were tested instead, and ffmpeg/ffprobe on a real MP4 genuinely was),
+> and the Flutter build was not run here either — both need loly's PC
+> + phone. Video learning and messaging integrations are **not built
+> yet** — they are Phases 6–8. WhatsApp / Gmail /
 > Instagram / Facebook can only ever work through their official account permissions and
 > supported integrations; no architecture can guarantee unrestricted access to them.
 
@@ -122,6 +127,13 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 - Local hashing embeddings in SQLite: semantic search (`GET /api/memory?q=...`, ranked with scores), six categories with counts, duplicate merge (same fact stored once), source references, update (re-embeds) + delete, chat returns `memory_used` / `memory_ids` and quotes the memory it used. Old Phase 1–4 rows are migrated + backfilled, nothing is lost.
 - Mobile: Memory screen with semantic search box, category chips with counts, add with category + source, edit, delete, match % on results.
 - Backend tests: **127 passed, 0 failed** (`pytest tests -v`). Live restart test passed — memory survives a backend stop/start. Real Postgres/pgvector is the documented upgrade path, not built in this phase; Flutter build + live Ollama reply still need a PC with Ollama/Flutter — see `docs/PHASE-5.md`.
+
+## Phase 6 — Video learning (done, see `docs/PHASE-6.md`)
+
+- Upload a video you own from the phone (Videos → Upload video, `.mp4` / `.mov` / `.mkv` / `.webm`, max 100 MB by default): ffmpeg extracts the audio, local Whisper transcribes it, Ollama summarises it when reachable (otherwise a clearly-labelled extractive summary), and the result is indexed in memory as `educational` (source `video: <title>`).
+- Endpoints: `POST /api/videos/upload`, `GET /api/videos`, `GET /api/videos/{id}`, `DELETE /api/videos/{id}`, `POST /api/videos/{id}/ask`. Asking a video quotes its transcript (extractive, greedy coverage) or answers via Ollama; a failed video answers "not ready" with its honest reason. Chat `find_video` now searches learned videos instead of the old stub message.
+- Mobile: Videos screen with upload + title, status chips, detail page (summary, key points, topics, transcript, ask box). Only authorised videos — the app never downloads online videos.
+- Backend tests: **151 passed, 0 failed** (`pytest tests -v`). Live test passed, including restart persistence (a learned video stays askable after a backend restart). Real Whisper transcription + live Ollama summary + Flutter build still need a PC with ffmpeg / faster-whisper / Ollama / Flutter — see `docs/PHASE-6.md`.
 
 ## Project structure
 

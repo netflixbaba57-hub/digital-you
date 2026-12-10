@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # Relative to storage_dir, or an absolute path.
     voice_upload_dir: str = "uploads"
     voice_max_upload_mb: int = 25
+    # Video (Phase 6). Uploads: relative to storage_dir, or absolute.
+    video_upload_dir: str = "videos"
+    video_max_upload_mb: int = 100
     database_url: str = "sqlite:///./storage/digital_you.db"
     # Memory (Phase 5). Local hashing embeddings: duplicate threshold
     # (cosine >= this merges instead of storing twice) and search

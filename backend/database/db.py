@@ -53,4 +53,26 @@ def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        # Phase 6: learned videos — one row per uploaded video, with its
+        # transcript / summary / key points stored inline (the video file
+        # itself lives under storage/videos/ and is never committed).
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS videos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                original_filename TEXT,
+                status TEXT NOT NULL DEFAULT 'processing',
+                transcript TEXT,
+                summary TEXT,
+                key_points TEXT,
+                notes TEXT,
+                duration_seconds REAL,
+                file_size INTEGER,
+                error TEXT,
+                memory_id INTEGER,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
         conn.commit()

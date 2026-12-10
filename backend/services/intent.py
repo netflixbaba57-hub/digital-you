@@ -11,7 +11,7 @@ ask_status, general_chat, unknown.
 
 Tool selection lives here too, so the brain can say which tool (if any)
 serves the intent: memory_search (Phase 5 semantics, Phase 2 keyword
-search), video_search (Phase 6 — stub until then), reminder (Phase 9 —
+search), video_search (Phase 6 — learned videos), reminder (Phase 9 —
 not stored yet), or none.
 """
 
