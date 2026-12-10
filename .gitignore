@@ -1,0 +1,42 @@
+# Flutter / Dart
+**/build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+*.iml
+*.ipr
+*.iws
+.idea/
+# Android
+**/android/.gradle/
+**/android/local.properties
+**/android/app/build/
+**/*.apk
+**/*.aab
+# iOS
+**/ios/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/Flutter.framework/
+**/ios/Flutter/Flutter.podspec
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.sqlite3
+*.db
+# Secrets / local data — NEVER commit
+*.pem
+*.key
+*secret*
+credentials*.json
+storage/
+ai_models/*.gguf
+ai_models/*.bin
+# OS
+.DS_Store
+Thumbs.db

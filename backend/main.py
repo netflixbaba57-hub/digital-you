@@ -1,0 +1,56 @@
+"""Digital You backend — Phase 1.
+
+FastAPI app: /health, /api/status, /api/chat, /api/memory.
+Chat talks to a local Ollama server when one is reachable (Phase 2 wiring);
+until then it returns a labelled echo stub — never a fake AI answer.
+Memory is SQLite in Phase 1 (PostgreSQL + pgvector in Phase 5).
+No paid APIs, no external API keys, no secrets in code.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from api.routes import router
+from core.config import settings
+from database.db import init_db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
+    init_db()
+    yield
+
+
+app = FastAPI(title="Digital You", version="0.1.0", description="Local-first personal AI backend (Phase 1).", lifespan=lifespan)
+
+# LAN access: the phone app connects over the local network.
+# This is a local-network service, not a public server — keep it behind your home LAN.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"status": "ok", "app": "digital-you", "version": "0.1.0"}
+
+
+app.include_router(router, prefix="/api")
+
+
+if __name__ == "__main__":  # pragma: no cover
+    import uvicorn
+
+    uvicorn.run("main:app", host=settings.host, port=settings.port, reload=False)

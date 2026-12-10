@@ -1,0 +1,17 @@
+# PROJECT-PLAN — Digital You (Phases 0–11)
+
+Standalone, self-hosted, free/open-source only. No paid AI APIs, no external API keys
+for the core system. Sequential: test each phase before starting the next.
+
+- [x] **Phase 0 — Prepare environment** (Windows: VS Code, Flutter, Python, Ollama, Git, Android Studio)
+- [x] **Phase 1 — Application foundation** (Flutter app + FastAPI backend + SQLite memory stub; see `docs/PHASE-0-1.md` for test evidence and the one honest gap: Flutter build not run on this Linux VM)
+- [ ] **Phase 2 — Local AI brain** (Ollama / llama.cpp: Llama / Qwen / Gemma, intent, context, tools)
+- [ ] **Phase 3 — Voice control** (Whisper / whisper.cpp, Piper, openWakeWord, Silero VAD, FFmpeg)
+- [ ] **Phase 4 — Personality & voice** (style learning from your own samples; F5-TTS voice, your recordings only; never pretends to be literally you, no commitments/transactions without authorisation)
+- [ ] **Phase 5 — Permanent memory** (SQLite → PostgreSQL + pgvector, embeddings, semantic search, categories)
+- [ ] **Phase 6 — Video learning** (FFmpeg + Whisper + vision-language model, transcript/summary indexed in memory)
+- [ ] **Phase 7 — Communication integrations** (official APIs only: WhatsApp Business Cloud, Messenger, Instagram Messaging, Telegram Bot, Gmail OAuth; Snapchat only via approved developer integrations — personal-account automation is restricted)
+- [ ] **Phase 8 — Personal AI responder** (Available / Busy / Unavailable / Manual modes, approval for sensitive messages, never invents your schedule)
+- [ ] **Phase 9 — Advanced intelligence** (multi-step tasks, follow-ups, multilingual, documents, scheduling)
+- [ ] **Phase 10 — Security & optimisation** (encryption, biometrics, token storage, backup/restore, offline operation, battery/network tests)
+- [ ] **Phase 11 — Final deployment** (Android + iOS, self-hosted backend, local models/voice/memory, connectors, backup)
