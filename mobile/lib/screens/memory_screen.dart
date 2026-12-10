@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/memory_item.dart';
 import '../services/api_service.dart';
@@ -96,7 +96,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
             TextField(controller: controller, maxLines: 4, decoration: const InputDecoration(border: OutlineInputBorder())),
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
-              value: category,
+              initialValue: category,
               items: _categories.skip(1).map((String c) => DropdownMenuItem<String>(value: c, child: Text(c))).toList(),
               onChanged: (String? v) {
                 if (v != null) category = v;
@@ -208,7 +208,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
               decoration: const InputDecoration(hintText: 'Source (optional — e.g. "you told me", "video: marketing 101")', border: OutlineInputBorder()),
             ),
           ),
-          if (_searching) const SizedBox(height: 4),
+          if (searching) const SizedBox(height: 4),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())

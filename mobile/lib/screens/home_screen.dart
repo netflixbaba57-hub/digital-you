@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
 import '../services/voice_service.dart';
@@ -232,9 +232,9 @@ class _HomeScreenState extends State<HomeScreen> {
               spacing: 8,
               runSpacing: 8,
               children: <Widget>[
-                ActionChip(label: 'Ask something', avatar: const Icon(Icons.chat, size: 18), onPressed: () {}),
-                ActionChip(label: 'Teach me', avatar: const Icon(Icons.school, size: 18), onPressed: () {}),
-                ActionChip(label: 'Learn a video', avatar: const Icon(Icons.video_call, size: 18), onPressed: () {}),
+                ActionChip(label: const Text('Ask something'), avatar: const Icon(Icons.chat, size: 18), onPressed: () {}),
+                ActionChip(label: const Text('Teach me'), avatar: const Icon(Icons.school, size: 18), onPressed: () {}),
+                ActionChip(label: const Text('Learn a video'), avatar: const Icon(Icons.video_call, size: 18), onPressed: () {}),
               ],
             ),
             const SizedBox(height: 24),

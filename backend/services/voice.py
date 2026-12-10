@@ -164,6 +164,21 @@ def transcribe_file(audio_path: str | Path, language: str | None = None) -> tupl
             "duration_seconds": round(float(info.duration), 2),
             "segments": seg_list,
         }, None
+    except ValueError as exc:
+        # faster-whisper + vad_filter + no language: when VAD finds no
+        # speech at all (silence, a pure tone), language detection gets
+        # an empty list and faster-whisper raises "max() iterable
+        # argument is empty". That is a valid recording with no speech,
+        # not a failure — answer 200 with an empty transcript instead
+        # of a 503. (Found live 2026-12-10: a 1s 440 Hz sine WAV.)
+        if "max()" in str(exc) and "empty" in str(exc):
+            return {
+                "text": "",
+                "language": language or "en",
+                "duration_seconds": _wav_duration_seconds(wav_path),
+                "segments": [],
+            }, None
+        return None, f"transcription failed: {exc}"
     except Exception as exc:
         return None, f"transcription failed: {exc}"
 
@@ -206,7 +221,14 @@ def speak_text(text: str) -> tuple[bytes | None, str | None]:
             wf.setnchannels(1)
             wf.setsampwidth(2)
             wf.setframerate(_piper_voice.config.sample_rate)
-            _piper_voice.synthesize(text, wf)
+            # piper-tts >= 1.3 changed synthesize(): it no longer takes a
+            # wav file — it yields AudioChunk objects. The old call
+            # synthesize(text, wf) passed the wave writer as the synthesis
+            # config and produced an empty (44-byte) WAV. Iterate the
+            # chunks and write their 16-bit PCM bytes instead.
+            # (Fixed live 2026-12-10 against piper-tts 1.9.0.)
+            for chunk in _piper_voice.synthesize(text):
+                wf.writeframes(chunk.audio_int16_bytes)
         return buf.getvalue(), None
     except Exception as exc:
         return None, f"speech synthesis failed: {exc}"

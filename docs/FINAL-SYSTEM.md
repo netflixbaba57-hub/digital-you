@@ -23,7 +23,7 @@ subscriptions for the core system.
 | 6 | Video learning | ✅ Done | Upload MP4/MOV, ffmpeg probe+audio extract, Whisper transcribe, Ollama/extractive summary, indexed into memory, ask-about-video, delete | Real Whisper + live Ollama summary; no vision model yet (transcript only); synchronous processing |
 | 7 | Integrations | ✅ Done | WhatsApp Business, Telegram Bot, Gmail OAuth, Messenger, Instagram — official APIs only, draft-only in app, double-gated send, audit log without message bodies | His own developer accounts + credentials; real sends |
 | 8 | AI responder | ✅ Done | 4 modes (default Manual), template-only replies, decision engine + approval queue + history, never confirms meetings/money, private-info blocked unapprovable | Real auto-reply to a real person |
-| 9 | Advanced intelligence | ✅ Done | Multi-step task planner, follow-up resolution, Roman Urdu/English, fuzzy search, .txt/.md document Q&A, reminders, ranked notifications | Live Ollama answer in a task; no daemon/push yet |
+| 9 | Advanced intelligence | ✅ Done | Multi-step task planner, follow-up resolution, Roman Urdu/English, fuzzy search, .txt/.md document Q&A, reminders, ranked notifications | Live Ollama answer in a task — ✅ done 2026-12-10 with `qwen2.5:0.5b` (task ran `done`); no daemon/push yet |
 | 10 | Security & optimisation | ✅ Done | Fernet encryption at rest for personality samples, encrypted token store, security headers, rate limiting, caching, backup export/import, erase with confirm, biometric lock + offline banner | Biometric on a real device; still plain HTTP on LAN only |
 | 11 | Final deployment | ✅ Done | Deployment pack: install/start/stop scripts, healthcheck script, install guide, this summary | APK build + install on his phone; iOS build (Mac/Xcode) |
 
@@ -70,17 +70,54 @@ Full per-phase evidence lives in `docs/PHASE-0-1.md` … `docs/PHASE-11.md`.
 Every phase was run live against a fresh uvicorn server on this VM
 before it was marked done; the server was killed afterwards each time.
 
+## Live verification (2026-12-10, after v1.1.0)
+
+The remaining gaps were closed on this Linux VM after the release.
+Version stays **1.1.0** (patch-level fixes; suite still 256/256).
+
+- **Flutter:** Flutter 3.50.2 + Dart 3.14.2 installed outside the
+  repo. `flutter analyze` → **No issues found**, `flutter test` →
+  **1/1 passed**. Migrated to the official `material_ui` package
+  (Flutter 3.50 deprecates `package:flutter/material.dart`), fixed a
+  real `_searching` typo and a `_draft` collision, regenerated the
+  missing Android scaffold. **APK build skipped** — this VM blocks
+  loopback TCP from JVM processes, so the Gradle daemon cannot
+  dispatch; all project-side prerequisites are in place, build it
+  on loly's PC.
+- **Live Ollama:** Ollama v0.40.21 + `qwen2.5:0.5b` (397 MB).
+  Real `/api/chat` → `source: "ollama"`, *"The capital of France
+  is Paris."* Real multi-step task `done`; real Ollama video
+  summary. Tiny-model caveat: 0.5b ignores injected memory context
+  — use ≥3b on loly's PC.
+- **Real voice:** faster-whisper 1.0.3 (tiny) + piper-tts 1.9.0
+  (`en_US-lessac-medium`). Piper → Whisper round-trip: *"Hello,
+  this is Digital You."* transcribed back as *"Hello, this is
+  DigitalU."* `/api/voice/speak` → real 82,476-byte WAV.
+- **4 real bugs found live and fixed:** (1) Ollama falsely
+  unreachable — httpx `InvalidURL` from bracketed IPv6 entries in
+  `NO_PROXY`; fixed with `trust_env=False` on Ollama calls only.
+  (2) `piper-tts==1.2.0` uninstallable on Python 3.12 Linux (no
+  cp312 wheel for `piper-phonemize`) → pin raised to 1.9.0.
+  (3) Silent empty TTS — piper-tts ≥1.3 `synthesize()` is a
+  generator; backend now iterates `AudioChunk`s (old code made an
+  empty 44-byte WAV with HTTP 200). (4) No-speech audio crashed
+  Whisper VAD (`max() empty`) → now an empty transcript, HTTP 200.
+- **`.bat` scripts:** review-verified against the real repo layout;
+  not executed on Windows (see `docs/DEPLOYMENT.md`).
+
 ## Honest limits — what was NOT tested here
 
-- **Flutter build / APK:** no Flutter or Android SDK on this Linux VM.
-  No APK was built, no app was installed on a phone here. The APK
-  build needs loly's PC with Flutter + Android SDK
-  (`docs/DEPLOYMENT.md`).
+- **APK install / on-phone test:** no phone here. The APK builds
+  from the repo on a normal PC (see above for the VM-only Gradle
+  block); install + mic / playback / LAN / biometric / offline
+  behaviour still need loly's phone.
 - **iOS:** no macOS / Xcode here; no iOS build, no signing, no store listing.
-- **Live Ollama / Whisper / Piper:** no Ollama, faster-whisper or
-  Piper on this VM. The brain, transcription and synthesis were
-  exercised through mocked clients and the honest fallback / 503
-  paths; real-model runs need loly's PC.
+- **Live Ollama / Whisper / Piper:** ✅ done 2026-12-10 (see
+  above) — real `qwen2.5:0.5b` chat, real Whisper/Piper round-trip.
+  What still needs loly's PC: a **bigger model** (≥3b — the 0.5b
+  model ignores injected memory context) and a **real video with
+  speech** uploaded from the phone (transcribe → Ollama summary
+  end-to-end through the API).
 - **Real platform sends:** no real WhatsApp / Telegram / Gmail /
   Messenger / Instagram accounts or credentials here. Sends were
   exercised through mocked providers and the 403/409 gates.

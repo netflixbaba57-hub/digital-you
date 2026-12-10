@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
 
@@ -80,7 +80,7 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
     }
   }
 
-  Future<void> _draft() async {
+  Future<void> _createDraft() async {
     final String text = _incomingController.text.trim();
     if (text.isEmpty) return;
     setState(() {
@@ -141,7 +141,7 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
                     ),
                     const SizedBox(height: 8),
                     ElevatedButton.icon(
-                      onPressed: _drafting ? null : _draft,
+                      onPressed: _drafting ? null : _createDraft,
                       icon: const Icon(Icons.edit_note_outlined),
                       label: Text(_drafting ? 'Drafting…' : 'Draft a reply (sends nothing)'),
                     ),

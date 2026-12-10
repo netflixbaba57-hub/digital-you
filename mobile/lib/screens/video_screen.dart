@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../services/api_service.dart';
@@ -46,6 +46,7 @@ class _VideoScreenState extends State<VideoScreen> {
 
   Future<void> _upload() async {
     final XFile? picked = await _picker.pickVideo(source: ImageSource.gallery);
+    if (!mounted) return;
     if (picked == null) return;
     final String suggestedTitle = picked.name.split('.').first.replaceAll(RegExp(r'[_-]+'), ' ');
     final titleController = TextEditingController(text: suggestedTitle);

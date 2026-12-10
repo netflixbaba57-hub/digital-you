@@ -10,6 +10,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Flutter 3.47+ moved Material widgets out of the framework into the
+  # official material_ui package; package:flutter/material.dart is
+  # deprecated in Flutter 3.50.
+  material_ui: ^1.13.0
   http: ^1.2.2
   shared_preferences: ^2.2.3
   # Voice (Phase 3): record audio, play TTS replies, microphone permission.

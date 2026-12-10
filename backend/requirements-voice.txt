@@ -11,4 +11,11 @@
 # faster-whisper downloads its model (VOICE_STT_MODEL, default "tiny")
 # from Hugging Face on first use — that first download needs internet once.
 faster-whisper==1.0.3
-piper-tts==1.2.0
+# piper-tts was 1.2.0, but that pin is uninstallable on Linux + Python
+# 3.12: it needs piper-phonemize~=1.1.0, which ships no cp312 manylinux
+# wheel (only cp39/cp310/cp311 manylinux + cp312 macOS), so pip reports
+# "No matching distribution found". 1.9.0 installs on 3.12 and keeps the
+# same PiperVoice.load()/synthesize() API the backend uses (``import
+# piper`` still works in 1.9.0, deprecated in favour of ``piper_tts``).
+# Verified live 2026-12-10.
+piper-tts==1.9.0

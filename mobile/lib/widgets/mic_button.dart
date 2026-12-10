@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Big round mic button for the home screen. Phase 3 wires it to real
 /// speech recording (Whisper on the backend); the parent screen owns the
@@ -22,7 +22,7 @@ class MicButton extends StatelessWidget {
           color: listening ? Colors.red : Theme.of(context).colorScheme.primary,
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: (listening ? Colors.red : Theme.of(context).colorScheme.primary).withOpacity(0.4),
+              color: (listening ? Colors.red : Theme.of(context).colorScheme.primary).withValues(alpha: 0.4),
               blurRadius: listening ? 24 : 12,
               spreadRadius: listening ? 6 : 2,
             ),

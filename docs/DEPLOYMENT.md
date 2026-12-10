@@ -62,6 +62,15 @@ process listening on port 8000).
 Check in a browser: http://localhost:8000/health →
 `{"status":"ok","app":"digital-you","version":"1.1.0"}`
 
+> Note (2026-12-10): the three `.bat` scripts were review-verified
+> against the real repo layout on a Linux VM — paths
+> (`..\backend`, `.env.example`, `.venv\Scripts\activate.bat`,
+> `requirements.txt`, `main:app`, port 8000), commands and env vars
+> all check out — but they were **not executed on Windows** here, so
+> run them once on your PC and report any error back; the fix will be
+> made there. `stop-backend.bat` stops only the process listening on
+> port 8000, never every Python process.
+
 Find your PC's LAN IP — PowerShell: `ipconfig`, look for the IPv4
 address, e.g. `192.168.1.10`. Your phone must be on the **same Wi-Fi**.
 

@@ -11,6 +11,14 @@ Endpoints used:
 Every method returns None / [] / False on any error instead of raising,
 so the brain can fall back to a clearly-labelled local reply and the API
 never crashes when Ollama is down or no model is pulled.
+
+NOTE (2026-12-10, live verification): all requests use ``trust_env=False``.
+Ollama is a local LAN service, so proxy env vars must never apply — and
+httpx 0.28.1 raises ``InvalidURL("Invalid port: ':1]'")`` for EVERY request
+when NO_PROXY contains bracketed IPv6 entries such as ``[::1]`` (the
+default on this VM), which made ``is_reachable()`` permanently False even
+with Ollama up. Cloud-facing connectors (connectors/base.py) keep the
+default trust_env=True because they genuinely need the egress proxy.
 """
 
 from __future__ import annotations
@@ -36,7 +44,7 @@ class OllamaClient:
     def is_reachable(self, timeout: float = 2.0) -> bool:
         """True if Ollama answers /api/tags within ``timeout`` seconds."""
         try:
-            resp = httpx.get(f"{self.base_url}/api/tags", timeout=timeout)
+            resp = httpx.get(f"{self.base_url}/api/tags", timeout=timeout, trust_env=False)
             return resp.status_code == 200
         except Exception:
             return False
@@ -44,7 +52,7 @@ class OllamaClient:
     def list_models(self) -> list[str]:
         """Names of models pulled in Ollama, e.g. ['llama3.1:8b']; [] if down."""
         try:
-            resp = httpx.get(f"{self.base_url}/api/tags", timeout=5.0)
+            resp = httpx.get(f"{self.base_url}/api/tags", timeout=5.0, trust_env=False)
             resp.raise_for_status()
             models = resp.json().get("models", [])
             return [str(m.get("name", "")) for m in models if m.get("name")]
@@ -62,6 +70,7 @@ class OllamaClient:
                     "stream": False,
                 },
                 timeout=self.timeout,
+                trust_env=False,
             )
             resp.raise_for_status()
             content = str(resp.json().get("message", {}).get("content", "")).strip()
@@ -76,6 +85,7 @@ class OllamaClient:
                 f"{self.base_url}/api/generate",
                 json={"model": model or self.model, "prompt": prompt, "stream": False},
                 timeout=self.timeout,
+                trust_env=False,
             )
             resp.raise_for_status()
             content = str(resp.json().get("response", "")).strip()

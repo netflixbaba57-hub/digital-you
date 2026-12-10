@@ -92,16 +92,79 @@ All core checks PASS (3 WARN — optional parts not set up yet, core works witho
 (The exact port and counts vary per run; the shape is what matters:
 core PASS, optional parts WARN, no FAIL.)
 
-## NOT tested here
+## Live verification (2026-12-10, after v1.1.0 — this VM)
 
-- Flutter build / APK (no Flutter or Android SDK on this VM) — no
-  APK was built and none is claimed; the build needs loly's PC.
-- iOS build (no macOS / Xcode).
-- Live Ollama / Whisper / Piper run (none installed on this VM) —
-  the healthcheck WARN rows above are the honest result on this
-  machine, not a failure.
-- Real platform sends, biometric auth on a real device, battery /
-  network-interruption behaviour on a real phone.
-- The `.bat` scripts were written for Windows and were **not
-  executed** here (this is a Linux VM) — they are plain, short batch
-  files; loly runs `scripts\install-backend.bat` first on his PC.
+The gaps listed below were closed on this Linux VM after the v1.1.0
+release. Version stays **1.1.0** (the fixes are patch-level; no
+version/phase assertion needed changing, and the full suite still
+passes 256/256).
+
+- **Flutter — DONE:** Flutter 3.50.2 stable + Dart 3.14.2 installed
+  outside the repo (`~/tools/flutter`). `flutter pub get` resolved
+  107 dependencies. `flutter analyze` → **No issues found!**
+  `flutter test` → **1/1 passed** (home screen dashboard + mic
+  button). Fixes made: migrated imports to the official
+  `material_ui` package (Flutter 3.50 formally deprecates
+  `package:flutter/material.dart` — see docs.flutter.dev), fixed a
+  real `_searching` vs `searching` typo in `memory_screen.dart`, a
+  `_draft` method/field collision, `ActionChip(label:)` now needing
+  a Widget, and the widget test (SharedPreferences mock + tall
+  viewport). Android scaffold regenerated (`flutter create
+  --platforms=android` — previously only the manifest existed, so
+  no APK could ever build); manifest preserved byte-for-byte.
+  **APK build: SKIPPED, sandbox-blocked, not a project problem** —
+  Gradle 9.5.0 runs but its daemon fails "Could not dispatch a
+  message to the daemon" (Broken pipe): this VM intercepts TCP from
+  JVM processes and the Gradle daemon needs loopback TCP. Build the
+  APK on loly's PC — all project-side prerequisites are in place.
+- **Live Ollama — DONE:** Ollama v0.40.21 installed outside the
+  repo (`~/tools/ollama`), model `qwen2.5:0.5b` pulled (397 MB).
+  Real `POST /api/chat` "What is the capital of France?" →
+  `source: "ollama"`, `model: "qwen2.5:0.5b"`, reply *"The capital
+  of France is Paris."* Real multi-step task ran `done` (3 steps);
+  real video summary via Ollama (`method: "ollama"`). Caveat: the
+  tiny 0.5b model ignored injected memory context on a direct
+  question even though the backend correctly supplied it
+  (`memory_used: true`) — a small-model limit, not a backend bug;
+  use ≥3b on loly's PC.
+- **Real voice — DONE:** faster-whisper 1.0.3 + piper-tts 1.9.0,
+  Whisper `tiny` (~75 MB), Piper voice `en_US-lessac-medium`
+  (63 MB). Round-trip: Piper spoke *"Hello, this is Digital You."*
+  (74,284-byte WAV, 1.68 s) → Whisper transcribed it back as
+  *"Hello, this is DigitalU."* (tiny model merges the two words).
+  `POST /api/voice/speak` → HTTP 200, `audio/wav`, 82,476 bytes,
+  valid WAV (ffprobe-verified, 1.87 s).
+- **Bugs found live and fixed (4):**
+  1. Ollama falsely "unreachable": httpx raised `InvalidURL` on
+     every request because `NO_PROXY` on this VM contains bracketed
+     IPv6 entries (`[::1]`, `[fd8b:...]`). Fix:
+     `trust_env=False` on all Ollama calls in
+     `backend/services/ollama_client.py` (cloud connectors
+     untouched — they genuinely need the egress proxy).
+  2. `backend/requirements-voice.txt` uninstallable:
+     `piper-tts==1.2.0` needs `piper-phonemize~=1.1.0`, which has
+     no cp312 manylinux wheel → pin raised to `piper-tts==1.9.0`.
+  3. Silent empty TTS: piper-tts ≥1.3 `synthesize()` is a
+     generator yielding `AudioChunk`s; the old call produced a
+     valid-looking but empty 44-byte WAV with HTTP 200. Fixed to
+     iterate chunks and write `chunk.audio_int16_bytes`.
+  4. No-speech audio → 503: faster-whisper with `vad_filter`
+     raises `ValueError: max() iterable argument is empty` on
+     silence; now returns HTTP 200 with an empty transcript.
+- **`.bat` scripts — review-verified:** all three scripts check
+  out against the real repo layout (paths, commands, env vars);
+  they were **not executed on Windows** here — see the note in
+  `docs/DEPLOYMENT.md`.
+- Full suite after all fixes: **256 passed, 0 failed**
+  (`pytest tests -q`, clean venv, Ollama/voice not installed in
+  that venv). All live servers killed afterwards; ports closed.
+
+## Still NOT tested here
+
+- APK install + on-phone test (mic recording, playback, LAN
+  connect, biometric lock, offline banner) — needs loly's phone.
+- iOS build (no macOS / Xcode) — impossible on this VM.
+- Real platform sends (no user credentials here).
+- Biometric / battery on a real phone.
+- Postgres/pgvector, Celery, HTTPS, wake word, voice cloning —
+  later upgrades, out of scope; docs already say so.

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,7 +25,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _profileNote = 'Loading personality…';
   String _styleResult = '';
   // Phase 10: security.
-  SecurityStatus? _security;
   String _securityNote = 'Loading security status…';
   bool _lockOn = false;
   String _biometricNote = '';
@@ -56,7 +55,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final SecurityStatus status = await ApiService(baseUrl: _urlController.text.trim().isEmpty ? null : _urlController.text.trim()).getSecurityStatus();
       if (mounted) {
         setState(() {
-          _security = status;
           _securityNote = status.summary;
           _lockOn = lockOn;
         });
