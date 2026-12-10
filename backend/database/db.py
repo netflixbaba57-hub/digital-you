@@ -23,15 +23,26 @@ def get_connection() -> sqlite3.Connection:
 def init_db() -> None:
     _db_path().parent.mkdir(parents=True, exist_ok=True)
     with get_connection() as conn:
+        # Phase 5: permanent memory — local embedding vector (JSON) and
+        # updated_at. Added by migration so Phase 1–4 databases keep
+        # every row they already have; old rows get their embedding
+        # backfilled lazily the first time they are searched.
         conn.execute(
             """CREATE TABLE IF NOT EXISTS memories (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 category TEXT NOT NULL DEFAULT 'personal',
                 content TEXT NOT NULL,
                 source TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                embedding TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(memories)").fetchall()}
+        if "embedding" not in cols:
+            conn.execute("ALTER TABLE memories ADD COLUMN embedding TEXT")
+        if "updated_at" not in cols:
+            conn.execute("ALTER TABLE memories ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
         # Phase 4: personality samples — the user's own messages, stored
         # locally only. The learned profile is computed from these rows
         # (see services/personality.py); no voice model lives here.

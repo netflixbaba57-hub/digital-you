@@ -3,8 +3,9 @@
 Pipeline for every chat message:
   1. Classify intent locally (services/intent.py — no external call).
   2. Pick a tool by intent (memory_search / video_search / reminder / none).
-  3. Gather tool context (Phase 2: keyword search over SQLite memories for
-     ask_memory; video_search is a Phase 6 stub that says so honestly).
+  3. Gather tool context (Phase 5: semantic search over SQLite memories
+     for ask_memory / general questions; video_search is a Phase 6 stub
+     that says so honestly).
   4. If Ollama is reachable, send system prompt + last N history turns +
      tool context to the local model and return its reply (source "ollama").
   5. If Ollama is down, answer deterministically from local rules
@@ -21,7 +22,7 @@ from datetime import datetime
 
 from core.config import settings
 from services.intent import IntentResult, classify
-from services.memory_service import list_memories
+from services.memory_service import search_memories
 from services.ollama_client import OllamaClient, default_client
 from services.personality import build_personality_prompt, get_profile
 
@@ -37,24 +38,18 @@ SYSTEM_PROMPT = (
 )
 
 
-def _memory_context(message: str, limit: int = 3) -> str:
-    """Keyword search over stored memories; '' when nothing matches."""
-    import re
+def _retrieve_memories(message: str, limit: int = 3) -> tuple[str, list[int]]:
+    """Phase 5 semantic retrieval over stored memories.
 
-    words = [w for w in re.findall(r"[a-z]+", message.lower()) if len(w) > 3]
-    if not words:
-        return ""
-    scored: list[tuple[int, dict]] = []
-    for mem in list_memories(limit=100):
-        content = str(mem.get("content", "")).lower()
-        score = sum(1 for w in words if w in content)
-        if score:
-            scored.append((score, mem))
-    scored.sort(key=lambda t: t[0], reverse=True)
-    if not scored:
-        return ""
-    lines = [f"- {m['content']}" for _, m in scored[:limit]]
-    return "Relevant memories the user stored earlier:\n" + "\n".join(lines)
+    Returns (context text, [memory ids used]). Empty when nothing scores
+    above the search threshold — the brain then says so honestly instead
+    of inventing an answer from nothing.
+    """
+    hits = search_memories(message, limit=limit)
+    if not hits:
+        return "", []
+    lines = [f"- {m['content']} (from memory #{m['id']}, {m['category']})" for m in hits]
+    return "Relevant memories the user stored earlier:\n" + "\n".join(lines), [m["id"] for m in hits]
 
 
 def _fallback_reply(message: str, result: IntentResult, context: str) -> str:
@@ -100,6 +95,10 @@ def _fallback_reply(message: str, result: IntentResult, context: str) -> str:
             f"{tag} Maaf karein, main ye samajh nahi paya. "
             "Please apna sawal dobara, saaf lafzon mein likhein."
         )
+    if context:
+        # A stored memory answers this — quote it instead of the generic
+        # "Ollama is down" line. The tag still says this is a fallback.
+        return f"{tag} Aapki memory se ye mila:\n{context}"
     return f"{tag} Aapne kaha: {message}. Local AI model (Ollama) abhi reachable nahi hai, is liye main sirf ye local reply de sakta hoon."
 
 
@@ -108,11 +107,17 @@ def answer(
     history: list[dict] | None = None,
     client: OllamaClient | None = None,
 ) -> dict:
-    """Answer one message. Returns reply/source/model/intent/tool/confidence."""
+    """Answer one message. Returns reply/source/model/intent/tool/
+    confidence plus memory_used (bool) and memory_ids (list of the
+    stored memories the reply was based on)."""
     result = classify(message)
     context = ""
-    if result.tool == "memory_search":
-        context = _memory_context(message)
+    memory_ids: list[int] = []
+    # Phase 5: retrieve relevant memories semantically — for questions
+    # about stored facts (ask_memory) and for general questions that a
+    # stored fact may answer. Greetings / time / status need no memory.
+    if result.intent in ("ask_memory", "general_chat"):
+        context, memory_ids = _retrieve_memories(message)
 
     ollama = client or default_client
     model = getattr(ollama, "model", settings.ollama_model)
@@ -140,6 +145,8 @@ def answer(
                 "intent": result.intent,
                 "tool": result.tool,
                 "confidence": result.confidence,
+                "memory_used": bool(memory_ids),
+                "memory_ids": memory_ids,
             }
 
     return {
@@ -149,4 +156,6 @@ def answer(
         "intent": result.intent,
         "tool": result.tool,
         "confidence": result.confidence,
+        "memory_used": bool(memory_ids),
+        "memory_ids": memory_ids,
     }

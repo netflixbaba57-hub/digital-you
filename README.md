@@ -1,4 +1,4 @@
-# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4
+# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -20,9 +20,17 @@ No paid AI APIs, no external API keys, no subscriptions for the core system.
   tools are not installed the app says so honestly instead of faking it.
   No wake word yet — openWakeWord is optional, not bundled).
 - **Personality:** style learning from your own messages (Phase 4 — SQLite samples, Roman Urdu / English mix, tone, greeting, reply length; safety guard: never literally you, never commits to meetings/payments). F5-TTS voice cloning is research/optional only — NOT bundled.
-- **Memory:** SQLite in Phase 1 (PostgreSQL + pgvector later, Phase 5).
+- **Memory:** SQLite + local hashing embeddings in Phase 5 (semantic
+  search, categories, duplicate merge, source references; PostgreSQL +
+  pgvector is the later scale-up, same API).
 
-> Honest limits (Phase 4): a real styled Ollama reply was **not** tested on this Linux VM (no Ollama here — mocked-Ollama + fallback paths only) and the Flutter build was not run here either — both need loly's PC + phone. Voice cloning is not built. Video learning and messaging integrations are **not built yet** — they are Phases 5–8. WhatsApp / Gmail /
+> Honest limits (Phase 5): embeddings are local hashing TF vectors, not a
+> real embedding model — paraphrases match well, but true meaning is not
+> understood (see `docs/PHASE-5.md`). A real Ollama reply using a memory
+> was **not** tested on this Linux VM (no Ollama here — mocked-Ollama +
+> fallback paths only) and the Flutter build was not run here either —
+> both need loly's PC + phone. Video learning and messaging integrations
+> are **not built yet** — they are Phases 6–8. WhatsApp / Gmail /
 > Instagram / Facebook can only ever work through their official account permissions and
 > supported integrations; no architecture can guarantee unrestricted access to them.
 
@@ -108,6 +116,12 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 - Safety guard in every brain prompt: the AI is never literally you, never agrees to meetings/payments/purchases, never discloses private info.
 - Voice cloning NOT built: F5-TTS is research/optional only — no recordings, no voice model.
 - Backend tests: **106 passed, 0 failed** (`pytest tests -v`). Live Ollama styled reply + Flutter build still need a PC with Ollama/Flutter — see `docs/PHASE-4.md`.
+
+## Phase 5 — Permanent AI memory (done, see `docs/PHASE-5.md`)
+
+- Local hashing embeddings in SQLite: semantic search (`GET /api/memory?q=...`, ranked with scores), six categories with counts, duplicate merge (same fact stored once), source references, update (re-embeds) + delete, chat returns `memory_used` / `memory_ids` and quotes the memory it used. Old Phase 1–4 rows are migrated + backfilled, nothing is lost.
+- Mobile: Memory screen with semantic search box, category chips with counts, add with category + source, edit, delete, match % on results.
+- Backend tests: **127 passed, 0 failed** (`pytest tests -v`). Live restart test passed — memory survives a backend stop/start. Real Postgres/pgvector is the documented upgrade path, not built in this phase; Flutter build + live Ollama reply still need a PC with Ollama/Flutter — see `docs/PHASE-5.md`.
 
 ## Project structure
 

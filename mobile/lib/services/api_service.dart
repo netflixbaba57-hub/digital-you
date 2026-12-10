@@ -21,6 +21,8 @@ class ChatReply {
     required this.intent,
     this.tool,
     this.confidence = 0,
+    this.memoryUsed = false,
+    this.memoryIds = const <int>[],
   });
 
   factory ChatReply.fromJson(Map<String, dynamic> json) => ChatReply(
@@ -30,6 +32,8 @@ class ChatReply {
         intent: json['intent'] as String? ?? 'general_chat',
         tool: json['tool'] as String?,
         confidence: (json['confidence'] as num?)?.toDouble() ?? 0,
+        memoryUsed: json['memory_used'] as bool? ?? false,
+        memoryIds: (json['memory_ids'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => (e as num).toInt()).toList(),
       );
 
   final String reply;
@@ -38,12 +42,15 @@ class ChatReply {
   final String intent;
   final String? tool;
   final double confidence;
+  final bool memoryUsed;
+  final List<int> memoryIds;
 
   /// Short label shown under the assistant's message, e.g. "Ollama • llama3.1:8b".
   String get label {
     final via = source == 'ollama' ? 'Ollama' : 'Local fallback';
     final toolPart = tool == null ? '' : ' • $tool';
-    return '$via • $model • $intent$toolPart';
+    final memoryPart = memoryUsed ? ' • memory' : '';
+    return '$via • $model • $intent$toolPart$memoryPart';
   }
 }
 
@@ -133,22 +140,57 @@ class ApiService {
     return ChatReply.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
-  Future<List<MemoryItem>> listMemories() async {
-    final http.Response r = await http.get(_uri('/api/memory')).timeout(const Duration(seconds: 10));
+  // --- Memory (Phase 5) ----------------------------------------------------
+  // Semantic search (?q=), category filter, edit (PUT) and category
+  // counts. Scores come back on search results only.
+
+  Future<List<MemoryItem>> listMemories({String? category, String? query}) async {
+    final Map<String, String> params = <String, String>{};
+    if (category != null && category != 'all') params['category'] = category;
+    if (query != null && query.trim().isNotEmpty) params['q'] = query.trim();
+    final Uri uri = _uri('/api/memory').replace(queryParameters: params.isEmpty ? null : params);
+    final http.Response r = await http.get(uri).timeout(const Duration(seconds: 10));
     if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['memories'] as List<dynamic>;
     return items.map((dynamic e) => MemoryItem.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<void> addMemory(String content, {String category = 'personal'}) async {
+  Future<List<Map<String, dynamic>>> getMemoryCategories() async {
+    final http.Response r = await http.get(_uri('/api/memory/categories')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return ((jsonDecode(r.body) as Map<String, dynamic>)['categories'] as List<dynamic>)
+        .map((dynamic e) => e as Map<String, dynamic>)
+        .toList();
+  }
+
+  Future<void> addMemory(String content, {String category = 'personal', String? source}) async {
     final http.Response r = await http
         .post(
           _uri('/api/memory'),
           headers: <String, String>{'Content-Type': 'application/json'},
-          body: jsonEncode(<String, String>{'category': category, 'content': content}),
+          body: jsonEncode(<String, dynamic>{
+            'category': category,
+            'content': content,
+            if (source != null && source.isNotEmpty) 'source': source,
+          }),
         )
         .timeout(const Duration(seconds: 10));
-    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 201 && r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+  }
+
+  Future<void> updateMemory(int id, {String? content, String? category, String? source}) async {
+    final http.Response r = await http
+        .put(
+          _uri('/api/memory/$id'),
+          headers: <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, dynamic>{
+            if (content != null) 'content': content,
+            if (category != null) 'category': category,
+            if (source != null) 'source': source,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
   }
 
   Future<void> deleteMemory(int id) async {

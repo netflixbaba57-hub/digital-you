@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     voice_upload_dir: str = "uploads"
     voice_max_upload_mb: int = 25
     database_url: str = "sqlite:///./storage/digital_you.db"
+    # Memory (Phase 5). Local hashing embeddings: duplicate threshold
+    # (cosine >= this merges instead of storing twice) and search
+    # threshold (below this a memory is not returned for a query).
+    memory_duplicate_threshold: float = 0.85
+    memory_search_threshold: float = 0.20
+    memory_embedding_dim: int = 256
     storage_dir: str = "./storage"
     host: str = "0.0.0.0"
     port: int = 8000

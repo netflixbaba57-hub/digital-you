@@ -1,11 +1,15 @@
-"""API routes — Phase 4.
+"""API routes — Phase 5.
 
-POST /api/chat -> {reply, source, model, intent, tool, confidence}
-  source: "ollama" (local model answered) or "fallback" (Ollama down —
-  a clearly-labelled local reply, never a fake model answer).
+POST /api/chat -> {reply, source, model, intent, tool, confidence,
+  memory_used, memory_ids} (Phase 5: the brain retrieves relevant
+  stored memories semantically and says so with memory_used=true)
 GET  /api/models -> {reachable, models, model} (Ollama model list)
 GET  /api/status -> app/phase/model/reachability (+ voice availability)
-GET/POST/DELETE /api/memory -> unchanged from Phase 1.
+GET  /api/memory?category=&q=&limit= -> list or semantic search
+GET  /api/memory/categories -> six categories with counts
+POST /api/memory -> 201 new, or 200 + duplicate:true when merged
+PUT  /api/memory/{id} -> update text/category/source (re-embeds)
+DELETE /api/memory/{id} -> unchanged from Phase 1.
 
 Personality (Phase 4, local style learning — no voice clone here):
 POST /api/personality/samples  -> {"text": "..."} -> stored sample + profile
@@ -38,13 +42,20 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from core.config import settings
 from services.brain import answer
-from services.memory_service import add_memory, delete_memory, list_memories
+from services.memory_service import (
+    VALID_CATEGORIES,
+    add_memory,
+    delete_memory,
+    list_categories,
+    list_memories,
+    update_memory,
+)
 from services.ollama_client import default_client
 from services.personality import (
     add_sample,
@@ -74,11 +85,19 @@ class ChatResponse(BaseModel):
     intent: str
     tool: str | None = None
     confidence: float
+    memory_used: bool = False  # Phase 5: a stored memory answered this
+    memory_ids: list[int] = []
 
 
 class MemoryRequest(BaseModel):
     category: str = "personal"
     content: str = Field(min_length=1, max_length=10000)
+    source: str | None = None
+
+
+class MemoryUpdateRequest(BaseModel):
+    content: str | None = Field(default=None, min_length=1, max_length=10000)
+    category: str | None = None
     source: str | None = None
 
 
@@ -99,8 +118,8 @@ def status() -> dict:
     voice = voice_status()
     return {
         "app": "digital-you",
-        "version": "0.4.0",
-        "phase": "4",
+        "version": "0.5.0",
+        "phase": "5",
         "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
         "ollama_reachable": default_client.is_reachable(),
@@ -131,13 +150,49 @@ def chat(req: ChatRequest) -> ChatResponse:
 
 
 @router.get("/memory")
-def get_memory(category: str | None = None) -> dict:
-    return {"memories": list_memories(category)}
+def get_memory(category: str | None = None, q: str | None = None, limit: int = 100) -> dict:
+    """List memories, or semantic-search them with ``?q=...``.
+
+    With ``q`` the results are ranked by similarity (each carries a
+    ``score``); without it, newest first. ``category`` filters both.
+    """
+    if category is not None and category not in VALID_CATEGORIES:
+        raise HTTPException(status_code=422, detail=f"invalid category {category!r}")
+    return {"memories": list_memories(category, limit=limit, q=q)}
 
 
-@router.post("/memory", status_code=201)
-def post_memory(req: MemoryRequest) -> dict:
-    return add_memory(req.category, req.content, req.source)
+@router.get("/memory/categories")
+def get_memory_categories() -> dict:
+    """All six memory categories with their counts (zero included)."""
+    return {"categories": list_categories()}
+
+
+@router.post("/memory")
+def post_memory(req: MemoryRequest, response: Response) -> dict:
+    """Add a memory. A near-duplicate (same fact, different wording)
+    is merged into the existing row instead — 200 + ``duplicate: true``
+    — while a genuinely new memory is 201 + ``duplicate: false``."""
+    try:
+        result = add_memory(req.category, req.content, req.source)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    response.status_code = 200 if result.get("duplicate") else 201
+    return result
+
+
+@router.put("/memory/{memory_id}")
+def put_memory(memory_id: int, req: MemoryUpdateRequest) -> dict:
+    """Update a memory's text / category / source. The embedding is
+    recomputed when the text changes, so search stays correct."""
+    if req.content is None and req.category is None and req.source is None:
+        raise HTTPException(status_code=422, detail="nothing to update")
+    try:
+        result = update_memory(memory_id, req.content, req.category, req.source)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="memory not found")
+    return result
 
 
 @router.delete("/memory/{memory_id}")
