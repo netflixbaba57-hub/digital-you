@@ -87,4 +87,49 @@ def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        # Phase 8: personal AI responder — settings (single row, id=1),
+        # inbox of incoming messages (test/simulated in this phase;
+        # Phase 7 connectors are the real source), and history of
+        # every decision / send / rejection. Drafts and replies are
+        # stored locally only — they are loly's own messages.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS responder_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                mode TEXT NOT NULL DEFAULT 'manual',
+                allowed_categories TEXT NOT NULL DEFAULT '["family", "friends"]',
+                routine_templates TEXT NOT NULL DEFAULT '{}',
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS responder_inbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                platform TEXT NOT NULL,
+                sender TEXT NOT NULL,
+                sender_category TEXT NOT NULL DEFAULT 'unknown',
+                message TEXT NOT NULL,
+                priority TEXT NOT NULL DEFAULT 'low',
+                status TEXT NOT NULL DEFAULT 'new',
+                decision_action TEXT,
+                draft_reply TEXT,
+                confidence REAL,
+                reason TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS responder_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inbox_id INTEGER,
+                platform TEXT NOT NULL,
+                sender TEXT NOT NULL,
+                sender_category TEXT NOT NULL DEFAULT 'unknown',
+                action TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                draft_reply TEXT,
+                reason TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
         conn.commit()

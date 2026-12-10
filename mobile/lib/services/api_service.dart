@@ -255,6 +255,110 @@ class IntegrationAuditEntry {
   final String? createdAt;
 }
 
+/// Responder settings (Phase 8): mode, allowed contact categories,
+/// routine reply templates. The mode decides whether anything may
+/// auto-send; "manual" and "available" never auto-send.
+class ResponderSettings {
+  const ResponderSettings({required this.mode, this.allowedCategories = const <String>[], this.routineTemplates = const <String, String>{}});
+
+  factory ResponderSettings.fromJson(Map<String, dynamic> json) => ResponderSettings(
+        mode: json['mode'] as String? ?? 'manual',
+        allowedCategories: (json['allowed_categories'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
+        routineTemplates: (json['routine_templates'] as Map<String, dynamic>? ?? const <String, dynamic>{})
+            .map((String k, dynamic v) => MapEntry<String, String>(k, v.toString())),
+      );
+
+  final String mode;
+  final List<String> allowedCategories;
+  final Map<String, String> routineTemplates;
+}
+
+/// One inbox message (Phase 8). `decisionAction` is "draft", "send",
+/// "needs_approval" or "blocked"; `draftReply` is a template reply,
+/// never a free-text model reply.
+class ResponderInboxItem {
+  const ResponderInboxItem({
+    required this.id,
+    required this.platform,
+    required this.sender,
+    required this.senderCategory,
+    required this.message,
+    required this.priority,
+    required this.status,
+    this.decisionAction,
+    this.draftReply,
+    this.confidence,
+    this.reason,
+    this.createdAt,
+  });
+
+  factory ResponderInboxItem.fromJson(Map<String, dynamic> json) => ResponderInboxItem(
+        id: (json['id'] as num).toInt(),
+        platform: json['platform'] as String? ?? '',
+        sender: json['sender'] as String? ?? '',
+        senderCategory: json['sender_category'] as String? ?? 'unknown',
+        message: json['message'] as String? ?? '',
+        priority: json['priority'] as String? ?? 'low',
+        status: json['status'] as String? ?? 'new',
+        decisionAction: json['decision_action'] as String?,
+        draftReply: json['draft_reply'] as String?,
+        confidence: (json['confidence'] as num?)?.toDouble(),
+        reason: json['reason'] as String?,
+        createdAt: json['created_at'] as String?,
+      );
+
+  final int id;
+  final String platform;
+  final String sender;
+  final String senderCategory;
+  final String message;
+  final String priority;
+  final String status;
+  final String? decisionAction;
+  final String? draftReply;
+  final double? confidence;
+  final String? reason;
+  final String? createdAt;
+}
+
+/// One responder history row (Phase 8): a decision, a send, a
+/// rejection, or a failed send — newest first.
+class ResponderHistoryEntry {
+  const ResponderHistoryEntry({
+    required this.id,
+    required this.platform,
+    required this.sender,
+    required this.senderCategory,
+    required this.action,
+    required this.decision,
+    this.draftReply,
+    this.reason,
+    this.createdAt,
+  });
+
+  factory ResponderHistoryEntry.fromJson(Map<String, dynamic> json) => ResponderHistoryEntry(
+        id: (json['id'] as num).toInt(),
+        platform: json['platform'] as String? ?? '',
+        sender: json['sender'] as String? ?? '',
+        senderCategory: json['sender_category'] as String? ?? 'unknown',
+        action: json['action'] as String? ?? '',
+        decision: json['decision'] as String? ?? '',
+        draftReply: json['draft_reply'] as String?,
+        reason: json['reason'] as String?,
+        createdAt: json['created_at'] as String?,
+      );
+
+  final int id;
+  final String platform;
+  final String sender;
+  final String senderCategory;
+  final String action;
+  final String decision;
+  final String? draftReply;
+  final String? reason;
+  final String? createdAt;
+}
+
 class ApiService {
   static const String backendUrlKey = 'backend_url';
   static const String defaultBaseUrl = 'http://10.0.2.2:8000';
@@ -474,5 +578,83 @@ class ApiService {
     if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['audit'] as List<dynamic>;
     return items.map((dynamic e) => IntegrationAuditEntry.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  // --- Personal AI responder (Phase 8) -------------------------------------
+  // Four modes, template replies only, never confirms a meeting or a
+  // payment, never discloses private info. Approve is the only way a
+  // reply is sent, and the backend double-gates it (Phase 7).
+
+  Future<ResponderSettings> getResponderSettings() async {
+    final http.Response r = await http.get(_uri('/api/responder/settings')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return ResponderSettings.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<ResponderSettings> updateResponderSettings({String? mode, List<String>? allowedCategories, Map<String, String>? routineTemplates}) async {
+    final http.Response r = await http
+        .put(
+          _uri('/api/responder/settings'),
+          headers: <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, dynamic>{
+            if (mode != null) 'mode': mode,
+            if (allowedCategories != null) 'allowed_categories': allowedCategories,
+            if (routineTemplates != null) 'routine_templates': routineTemplates,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return ResponderSettings.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<List<ResponderInboxItem>> listResponderInbox({String? status}) async {
+    final Uri uri = status == null ? _uri('/api/responder/inbox') : _uri('/api/responder/inbox?status=$status');
+    final http.Response r = await http.get(uri).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['inbox'] as List<dynamic>;
+    return items.map((dynamic e) => ResponderInboxItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<ResponderInboxItem> addResponderInbox(String platform, String sender, String message, {String senderCategory = 'unknown', String? priority}) async {
+    final http.Response r = await http
+        .post(
+          _uri('/api/responder/inbox'),
+          headers: <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, dynamic>{
+            'platform': platform,
+            'sender': sender,
+            'message': message,
+            'sender_category': senderCategory,
+            if (priority != null) 'priority': priority,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}');
+    return ResponderInboxItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<ResponderInboxItem> decideResponderInbox(int id) async {
+    final http.Response r = await http.post(_uri('/api/responder/inbox/$id/decide')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return ResponderInboxItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<ResponderInboxItem> approveResponderInbox(int id) async {
+    final http.Response r = await http.post(_uri('/api/responder/inbox/$id/approve')).timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return ResponderInboxItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<ResponderInboxItem> rejectResponderInbox(int id) async {
+    final http.Response r = await http.post(_uri('/api/responder/inbox/$id/reject')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return ResponderInboxItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<List<ResponderHistoryEntry>> listResponderHistory({int limit = 50}) async {
+    final http.Response r = await http.get(_uri('/api/responder/history?limit=$limit')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['history'] as List<dynamic>;
+    return items.map((dynamic e) => ResponderHistoryEntry.fromJson(e as Map<String, dynamic>)).toList();
   }
 }

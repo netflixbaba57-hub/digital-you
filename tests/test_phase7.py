@@ -81,12 +81,12 @@ def test_list_all_not_configured_without_credentials():
     assert all(i["sending_enabled"] is False for i in items), items
 
 
-def test_status_is_phase_7_with_integration_counts():
+def test_status_is_phase_8_with_integration_counts():
     r = client.get("/api/status")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["phase"] == "7"
-    assert body["version"] == "0.7.0"
+    assert body["phase"] == "8"
+    assert body["version"] == "0.8.0"
     assert body["integrations_count"] == 5
     assert body["integrations_configured"] == 0
     assert body["integrations_sending_enabled"] == 0

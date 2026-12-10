@@ -1,4 +1,4 @@
-# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6 + Phase 7
+# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6 + Phase 7 + Phase 8
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -29,14 +29,16 @@ No paid AI APIs, no external API keys, no subscriptions for the core system.
   in memory as `educational` so you can ask about it any time. Only
   authorised videos — never downloads online videos.
 
-> Honest limits (Phase 7): no real platform send or live provider test
-> was run on this Linux VM (no accounts/credentials here — sends were
-> only exercised through mocked provider calls), and the Flutter build
-> was not run here either — both need loly's PC + phone + his own
-> developer accounts. Integrations are **draft-only in the app** in
-> this phase; sending is double-gated on the backend and incoming
-> messages / auto-replies are Phase 8. WhatsApp / Gmail /
-> Instagram / Facebook can only ever work through their official account permissions and
+> Honest limits (Phase 8): no real auto-reply to a real person was
+> run on this Linux VM (no accounts/credentials here — sends were
+> only exercised through mocked provider calls and the honest
+> 409/403 gates), and the Flutter build was not run here either —
+> both need loly's PC + phone + his own developer accounts. The
+> responder answers only with template replies, never confirms a
+> meeting or a payment, never discloses private information, and
+> sending is double-gated on the backend (Phase 7) plus an explicit
+> approval in the app. WhatsApp / Gmail / Instagram / Facebook can
+> only ever work through their official account permissions and
 > supported integrations; no architecture can guarantee unrestricted access to them.
 
 ## Phase 0 — Windows setup
@@ -141,6 +143,14 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 - Endpoints: `GET /api/integrations` (status of all 5, no secrets), `POST /api/integrations/{platform}/test` (dry-run, never sends), `POST /api/integrations/{platform}/draft` (suggested reply from the local brain, `sent: false` always), `POST /api/integrations/{platform}/send` (double-gated: explicit `"approved": true` AND the platform's `*_ENABLED` flag, else 403/409), `GET /api/integrations/audit` (every test/draft/send attempt, no message bodies by default).
 - Mobile: Apps screen is real now — per-platform status cards with can-do / cannot-do / setup guide, Test connection, draft-a-reply box, and the audit log. No send button in the app in this phase.
 - Backend tests: **177 passed, 0 failed** (`pytest tests -v`). Live test passed on a fresh server (not-configured answers, draft, both 403 send gates, audit order, unknown platform 404). A real send or live provider test still needs loly's own developer accounts + credentials — easiest first: Telegram via @BotFather, see `docs/PHASE-7.md`.
+
+## Phase 8 — Personal AI responder (done, see `docs/PHASE-8.md`)
+
+- Four modes (Available / Busy / Unavailable / Manual, default Manual), contact categories (family / work / friends / unknown), priority levels, confidence scoring, and an approval queue. Replies are **template text only** — the free-text brain never improvises a reply to someone else.
+- Safety first: it NEVER confirms a meeting or invents your schedule, NEVER agrees to money/payments, NEVER discloses private information (a password/address request is `blocked` and cannot even be approved), and NEVER sends a sensitive message without your explicit approval.
+- Endpoints: `GET/PUT /api/responder/settings`, `GET/POST /api/responder/inbox`, `POST /api/responder/inbox/{id}/decide` (never sends), `POST /api/responder/inbox/{id}/approve` (the only way a reply is sent — and only when the Phase 7 gates pass: connector configured + `*_ENABLED`), `POST /api/responder/inbox/{id}/reject`, `GET /api/responder/history`. `decide()` on "Are you available for a meeting tomorrow?" returns `needs_approval` with a holding reply that says it can't confirm meetings.
+- Mobile: new Responder tab — mode dropdown, allowed-contact checkboxes, test-message box, approval queue (Decide / Approve & send / Reject), history.
+- Backend tests: **210 passed, 0 failed** (`pytest tests -v`, Phase 8: 33 new). Live test passed on a fresh server (meeting → needs_approval 0.90, approve → 409 not configured, greeting → send 0.85, reject, history order). A real auto-reply to a real person + the Flutter build still need loly's PC + phone + his own developer accounts — see `docs/PHASE-8.md`.
 
 ## Project structure
 

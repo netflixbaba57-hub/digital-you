@@ -1,4 +1,4 @@
-"""Digital You backend — Phase 7.
+"""Digital You backend — Phase 8.
 
 FastAPI app: /health, /api/status, /api/chat, /api/memory, /api/voice/*,
 /api/personality/*, /api/videos/*, /api/integrations/*.
@@ -16,6 +16,9 @@ Communication integrations (Phase 7): official APIs only — WhatsApp Business
 Cloud, Telegram Bot, Gmail OAuth, Messenger Platform, Instagram Messaging —
 draft-only by default, sending double-gated (explicit approval + *_ENABLED).
 No paid APIs, no external API keys, no secrets in code.
+Personal AI responder (Phase 8): four modes, template replies only,
+never confirms a meeting or a payment, never discloses private info;
+sending is double-gated (Phase 7) and needs an explicit approval.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Digital You", version="0.7.0", description="Local-first personal AI backend (Phase 7).", lifespan=lifespan)
+app = FastAPI(title="Digital You", version="0.8.0", description="Local-first personal AI backend (Phase 8).", lifespan=lifespan)
 
 # LAN access: the phone app connects over the local network.
 # This is a local-network service, not a public server — keep it behind your home LAN.
@@ -55,7 +58,7 @@ app.add_middleware(
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "app": "digital-you", "version": "0.7.0"}
+    return {"status": "ok", "app": "digital-you", "version": "0.8.0"}
 
 
 app.include_router(router, prefix="/api")

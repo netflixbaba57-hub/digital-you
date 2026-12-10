@@ -247,7 +247,7 @@ def test_restart_persistence_direct_db_read():
 
 # --- Version -------------------------------------------------------------------
 
-def test_status_is_phase_7():
+def test_status_is_phase_8():
     body = client.get("/api/status").json()
-    assert body["phase"] == "7"
-    assert body["version"] == "0.7.0"
+    assert body["phase"] == "8"
+    assert body["version"] == "0.8.0"

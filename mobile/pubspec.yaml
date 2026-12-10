@@ -1,7 +1,7 @@
 name: digital_you
-description: "Digital You — standalone, self-hosted personal AI (Phase 7)."
+description: "Digital You — standalone, self-hosted personal AI (Phase 8)."
 publish_to: "none"
-version: 0.7.0+1
+version: 0.8.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

@@ -4,6 +4,7 @@ import 'screens/conversation_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/integrations_screen.dart';
 import 'screens/memory_screen.dart';
+import 'screens/responder_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/video_screen.dart';
 
@@ -44,6 +45,7 @@ class _MainShellState extends State<MainShell> {
     MemoryScreen(),
     VideoScreen(),
     IntegrationsScreen(),
+    ResponderScreen(),
     SettingsScreen(),
   ];
 
@@ -60,6 +62,7 @@ class _MainShellState extends State<MainShell> {
           NavigationDestination(icon: Icon(Icons.psychology_outlined), selectedIcon: Icon(Icons.psychology), label: 'Memory'),
           NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library), label: 'Videos'),
           NavigationDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: 'Apps'),
+          NavigationDestination(icon: Icon(Icons.mark_email_read_outlined), selectedIcon: Icon(Icons.mark_email_read), label: 'Responder'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
         ],
       ),

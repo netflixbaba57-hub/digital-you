@@ -1,4 +1,4 @@
-"""API routes — Phase 7.
+"""API routes — Phase 8.
 
 POST /api/chat -> {reply, source, model, intent, tool, confidence,
   memory_used, memory_ids} (Phase 5: the brain retrieves relevant
@@ -102,6 +102,17 @@ from services.video import (
     process_upload,
     video_dir,
 )
+from services.responder import (
+    add_inbox,
+    approve_inbox,
+    decide,
+    get_inbox,
+    get_settings,
+    list_history,
+    list_inbox,
+    reject_inbox,
+    update_settings,
+)
 from services.voice import ALLOWED_EXTENSIONS, speak_text, transcribe_file, voice_status
 
 router = APIRouter()
@@ -173,8 +184,8 @@ def status() -> dict:
     voice = voice_status()
     return {
         "app": "digital-you",
-        "version": "0.7.0",
-        "phase": "7",
+        "version": "0.8.0",
+        "phase": "8",
         "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
         "ollama_reachable": default_client.is_reachable(),
@@ -189,6 +200,9 @@ def status() -> dict:
         "integrations_count": len(list_connectors()),
         "integrations_configured": sum(1 for c in list_connectors() if c.is_configured()),
         "integrations_sending_enabled": sum(1 for c in list_connectors() if c.sending_enabled()),
+        "responder_mode": get_settings()["mode"],
+        "responder_pending": sum(1 for i in list_inbox() if i["status"] in ("new", "needs_approval", "decided")),
+        "responder_sent": sum(1 for i in list_inbox() if i["status"] == "sent"),
     }
 
 
@@ -599,3 +613,114 @@ def send_integration_message(platform: str, req: IntegrationSendRequest) -> dict
     if not result.get("sent"):
         raise HTTPException(status_code=502, detail=result.get("message", "send failed"))
     return result
+
+
+# --- Personal AI responder (Phase 8) -----------------------------------------
+
+
+class ResponderSettingsRequest(BaseModel):
+    mode: str | None = None
+    allowed_categories: list[str] | None = None
+    routine_templates: dict[str, str] | None = None
+
+
+class ResponderInboxRequest(BaseModel):
+    platform: str = Field(min_length=1, max_length=50)
+    sender: str = Field(min_length=1, max_length=500)
+    message: str = Field(min_length=1, max_length=4000)
+    sender_category: str = "unknown"
+    priority: str | None = None
+
+
+@router.get("/responder/settings")
+def get_responder_settings() -> dict:
+    """Current responder mode, allowed contacts and reply templates."""
+    return get_settings()
+
+
+@router.put("/responder/settings")
+def put_responder_settings(req: ResponderSettingsRequest) -> dict:
+    """Change mode / allowed contacts / templates. 422 on an invalid
+    mode or contact category. Changing the mode never sends anything."""
+    try:
+        return update_settings(req.mode, req.allowed_categories, req.routine_templates)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/responder/inbox")
+def get_responder_inbox(status: str | None = None) -> dict:
+    """Incoming messages (test/simulated in this phase; Phase 7
+    connectors are the real source). Filter with ?status=."""
+    return {"inbox": list_inbox(status=status)}
+
+
+@router.post("/responder/inbox", status_code=201)
+def post_responder_inbox(req: ResponderInboxRequest) -> dict:
+    """Add a test incoming message. 422 for an unknown platform,
+    contact category or priority."""
+    try:
+        return add_inbox(req.platform, req.sender, req.message, req.sender_category, req.priority)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/responder/inbox/{inbox_id}")
+def get_responder_inbox_one(inbox_id: int) -> dict:
+    item = get_inbox(inbox_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="inbox message not found")
+    return item
+
+
+@router.post("/responder/inbox/{inbox_id}/decide")
+def decide_responder_inbox(inbox_id: int) -> dict:
+    """Run the decision engine. NEVER sends anything — it returns
+    action (draft / send / needs_approval / blocked), a template
+    draft reply, confidence and reason. 404 when the message is missing."""
+    if get_inbox(inbox_id) is None:
+        raise HTTPException(status_code=404, detail="inbox message not found")
+    try:
+        return decide(inbox_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/responder/inbox/{inbox_id}/approve")
+def approve_responder_inbox(inbox_id: int) -> dict:
+    """Approve a queued reply and send it — the ONLY way a responder
+    reply is transmitted. 404 missing, 409 blocked / nothing to send /
+    already sent / rejected / not configured, 403 sending disabled,
+    502 provider refusal. Every outcome is recorded in history."""
+    item = get_inbox(inbox_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="inbox message not found")
+    try:
+        return approve_inbox(inbox_id)
+    except ValueError as exc:
+        msg = str(exc)
+        if "not configured" in msg:
+            raise HTTPException(status_code=409, detail=msg) from exc
+        if "disabled" in msg:
+            raise HTTPException(status_code=403, detail=msg) from exc
+        if "send failed" in msg.lower() or "provider" in msg.lower():
+            raise HTTPException(status_code=502, detail=msg) from exc
+        raise HTTPException(status_code=409, detail=msg) from exc
+
+
+@router.post("/responder/inbox/{inbox_id}/reject")
+def reject_responder_inbox(inbox_id: int) -> dict:
+    """Reject a queued reply — it will never be sent. 404 missing,
+    409 when it was already sent."""
+    if get_inbox(inbox_id) is None:
+        raise HTTPException(status_code=404, detail="inbox message not found")
+    try:
+        return reject_inbox(inbox_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/responder/history")
+def get_responder_history(limit: int = 100) -> dict:
+    """Sent replies + decisions, newest first."""
+    return {"history": list_history(limit=max(1, min(limit, 500)))}
