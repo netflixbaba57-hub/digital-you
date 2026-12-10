@@ -1,5 +1,5 @@
 class ChatMessage {
-  const ChatMessage({required this.text, required this.isUser, this.meta, this.isVoice = false});
+  const ChatMessage({required this.text, required this.isUser, this.meta, this.isVoice = false, this.steps = const <String>[]});
 
   final String text;
   final bool isUser;
@@ -9,4 +9,7 @@ class ChatMessage {
 
   /// Phase 3: true when the message arrived via voice (mic) rather than typing.
   final bool isVoice;
+
+  /// Phase 9: the plan steps a multi-step task ran, shown under the reply.
+  final List<String> steps;
 }

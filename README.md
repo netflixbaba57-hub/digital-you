@@ -1,4 +1,4 @@
-# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6 + Phase 7 + Phase 8
+# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6 + Phase 7 + Phase 8 + Phase 9
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -151,6 +151,12 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 - Endpoints: `GET/PUT /api/responder/settings`, `GET/POST /api/responder/inbox`, `POST /api/responder/inbox/{id}/decide` (never sends), `POST /api/responder/inbox/{id}/approve` (the only way a reply is sent — and only when the Phase 7 gates pass: connector configured + `*_ENABLED`), `POST /api/responder/inbox/{id}/reject`, `GET /api/responder/history`. `decide()` on "Are you available for a meeting tomorrow?" returns `needs_approval` with a holding reply that says it can't confirm meetings.
 - Mobile: new Responder tab — mode dropdown, allowed-contact checkboxes, test-message box, approval queue (Decide / Approve & send / Reject), history.
 - Backend tests: **210 passed, 0 failed** (`pytest tests -v`, Phase 8: 33 new). Live test passed on a fresh server (meeting → needs_approval 0.90, approve → 409 not configured, greeting → send 0.85, reject, history order). A real auto-reply to a real person + the Flutter build still need loly's PC + phone + his own developer accounts — see `docs/PHASE-8.md`.
+
+## Phase 9 — Advanced intelligence (done, see `docs/PHASE-9.md`)
+
+- Multi-step tasks: `POST /api/tasks/run` plans a complex instruction into ordered steps (video search → explain → memory search → draft message), runs them with the Phase 5/6/2 services, and returns one combined answer with per-step status. Follow-ups ("us video ke baare me aur batao") resolve against conversation history; language is detected (English / Roman Urdu) and the answer is written in that language; fuzzy search finds "colour" from "colur".
+- Documents: upload a .txt/.md file you own and ask about it (extractive answers; .pdf is refused honestly — no PDF parsing in this phase). Reminders are stored local notes for an ISO time — **no background daemon / push in this phase**, they only show in the ranked notifications list (`GET /api/notifications`) while the backend runs. Chat has a "Multi-step task" switch showing the plan steps; Home has a Notifications card.
+- Backend tests: **234 passed, 0 failed** (`pytest tests -v`). Live roadmap example ran end-to-end on a fresh server (4 steps done). No live Ollama answer and no Flutter build on this Linux VM — both need loly's PC + phone. See `docs/PHASE-9.md`.
 
 ## Project structure
 

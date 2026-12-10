@@ -132,4 +132,37 @@ def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        # Phase 9: advanced intelligence — multi-step task runs,
+        # scheduled reminders (stored notes; no daemon / push), and
+        # uploaded .txt/.md documents (text only, stored locally).
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS task_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                instruction TEXT NOT NULL,
+                language TEXT NOT NULL DEFAULT 'english',
+                plan TEXT NOT NULL DEFAULT '[]',
+                final_answer TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'done',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS scheduled_reminders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                text TEXT NOT NULL,
+                remind_at TEXT NOT NULL,
+                priority TEXT NOT NULL DEFAULT 'low',
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
         conn.commit()

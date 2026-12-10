@@ -31,7 +31,7 @@ def test_status():
     assert r.status_code == 200
     body = r.json()
     assert body["app"] == "digital-you"
-    assert body["phase"] == "8"
+    assert body["phase"] == "9"
     assert "ollama_reachable" in body
 
 

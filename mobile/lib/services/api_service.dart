@@ -657,4 +657,132 @@ class ApiService {
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['history'] as List<dynamic>;
     return items.map((dynamic e) => ResponderHistoryEntry.fromJson(e as Map<String, dynamic>)).toList();
   }
+
+  // --- Advanced intelligence (Phase 9) -------------------------------------
+  // Multi-step tasks: the backend plans a complex instruction, runs
+  // the steps in order (video / memory / draft), and returns one
+  // combined answer. Reminders are stored notes only — no daemon,
+  // no push. Notifications are a ranked list, not push messages.
+
+  Future<TaskRun> runTask(String instruction, {List<Map<String, String>>? history}) async {
+    final http.Response r = await http
+        .post(
+          _uri('/api/tasks/run'),
+          headers: <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, dynamic>{
+            'instruction': instruction,
+            if (history != null) 'history': history,
+          }),
+        )
+        .timeout(const Duration(seconds: 120));
+    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}');
+    return TaskRun.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<List<TaskRun>> listTaskHistory({int limit = 20}) async {
+    final http.Response r = await http.get(_uri('/api/tasks/history?limit=$limit')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['tasks'] as List<dynamic>;
+    return items.map((dynamic e) => TaskRun.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<Map<String, dynamic>> scheduleReminder(String text, String remindAt, {String? priority}) async {
+    final http.Response r = await http
+        .post(
+          _uri('/api/tasks/schedule'),
+          headers: <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, dynamic>{
+            'text': text,
+            'remind_at': remindAt,
+            if (priority != null) 'priority': priority,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}');
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<List<NotificationItem>> listNotifications({int limit = 20}) async {
+    final http.Response r = await http.get(_uri('/api/notifications?limit=$limit')).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['notifications'] as List<dynamic>;
+    return items.map((dynamic e) => NotificationItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<Map<String, dynamic>> uploadDocument(String filePath, {String? title}) async {
+    final http.MultipartRequest request = http.MultipartRequest('POST', _uri('/api/documents/upload'));
+    if (title != null && title.trim().isNotEmpty) request.fields['title'] = title.trim();
+    request.files.add(await http.MultipartFile.fromPath('document', filePath));
+    final http.StreamedResponse streamed = await request.send().timeout(const Duration(minutes: 2));
+    final http.Response r = await http.Response.fromStream(streamed);
+    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}: ${r.body}');
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<String> askDocument(int id, String question) async {
+    final http.Response r = await http
+        .post(
+          _uri('/api/documents/$id/ask'),
+          headers: <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, String>{'question': question}),
+        )
+        .timeout(const Duration(seconds: 60));
+    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    return (jsonDecode(r.body) as Map<String, dynamic>)['reply'] as String? ?? '';
+  }
+}
+
+/// One multi-step task run (Phase 9): the plan the backend ran, each
+/// step's status, and the combined final answer.
+class TaskRun {
+  const TaskRun({required this.id, required this.instruction, required this.language, required this.plan, required this.finalAnswer, required this.status});
+
+  factory TaskRun.fromJson(Map<String, dynamic> json) {
+    final List<dynamic> plan = json['plan'] as List<dynamic>? ?? const <dynamic>[];
+    return TaskRun(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      instruction: json['instruction'] as String? ?? '',
+      language: json['language'] as String? ?? 'english',
+      plan: plan.map((dynamic e) => e as Map<String, dynamic>).toList(),
+      finalAnswer: json['final_answer'] as String? ?? '',
+      status: json['status'] as String? ?? 'done',
+    );
+  }
+
+  final int id;
+  final String instruction;
+  final String language;
+  final List<Map<String, dynamic>> plan;
+  final String finalAnswer;
+  final String status;
+
+  /// Short one-line summary of each step, e.g. "✓ video_search: done".
+  List<String> get stepLines => plan
+      .map((Map<String, dynamic> s) {
+        final String mark = s['status'] == 'done' ? '✓' : '✗';
+        return '$mark ${s['type']}: ${s['status']}';
+      })
+      .toList();
+}
+
+/// One ranked notification (Phase 9): a pending reminder, a responder
+/// queue item, or a partial task run. Ranking only — no push.
+class NotificationItem {
+  const NotificationItem({required this.id, required this.kind, required this.title, this.detail, required this.priority, required this.score});
+
+  factory NotificationItem.fromJson(Map<String, dynamic> json) => NotificationItem(
+        id: json['id'] as String? ?? '',
+        kind: json['kind'] as String? ?? '',
+        title: json['title'] as String? ?? '',
+        detail: json['detail'] as String?,
+        priority: json['priority'] as String? ?? 'low',
+        score: (json['score'] as num?)?.toInt() ?? 0,
+      );
+
+  final String id;
+  final String kind;
+  final String title;
+  final String? detail;
+  final String priority;
+  final int score;
 }

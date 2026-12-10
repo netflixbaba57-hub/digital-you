@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     # Video (Phase 6). Uploads: relative to storage_dir, or absolute.
     video_upload_dir: str = "videos"
     video_max_upload_mb: int = 100
+    # Advanced intelligence (Phase 9). Documents: .txt/.md only, text
+    # extraction only — PDFs are refused honestly, never parsed.
+    document_upload_dir: str = "documents"
+    document_max_upload_mb: int = 10
+    task_max_steps: int = 6
     # Communication integrations (Phase 7) — official APIs only, all
     # credentials from .env, never committed. Sending is OFF by default
     # on every platform (``*_enabled``); see docs/PHASE-7.md.

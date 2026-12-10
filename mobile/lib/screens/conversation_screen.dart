@@ -25,6 +25,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
   final List<ChatMessage> _messages = <ChatMessage>[];
   bool _sending = false;
   bool _recording = false;
+  bool _taskMode = false;
   int _speakingIndex = -1;
 
   @override
@@ -43,17 +44,38 @@ class _ConversationScreenState extends State<ConversationScreen> {
       _sending = true;
     });
     try {
-      final reply = await _api.sendChat(
-        message,
-        history: _messages
-            .map((ChatMessage m) => <String, String>{
-                  'role': m.isUser ? 'user' : 'assistant',
-                  'content': m.text,
-                })
-            .toList(),
-      );
-      if (!mounted) return;
-      setState(() => _messages.add(ChatMessage(text: reply.reply, isUser: false, meta: reply.label)));
+      if (_taskMode) {
+        // Phase 9: multi-step task — the backend plans the instruction,
+        // runs the steps in order, and returns one combined answer.
+        final TaskRun run = await _api.runTask(
+          message,
+          history: _messages
+              .map((ChatMessage m) => <String, String>{
+                    'role': m.isUser ? 'user' : 'assistant',
+                    'content': m.text,
+                  })
+              .toList(),
+        );
+        if (!mounted) return;
+        setState(() => _messages.add(ChatMessage(
+              text: run.finalAnswer,
+              isUser: false,
+              meta: 'Multi-step task • ${run.status} • ${run.language}',
+              steps: run.stepLines,
+            )));
+      } else {
+        final reply = await _api.sendChat(
+          message,
+          history: _messages
+              .map((ChatMessage m) => <String, String>{
+                    'role': m.isUser ? 'user' : 'assistant',
+                    'content': m.text,
+                  })
+              .toList(),
+        );
+        if (!mounted) return;
+        setState(() => _messages.add(ChatMessage(text: reply.reply, isUser: false, meta: reply.label)));
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _messages.add(ChatMessage(text: 'Could not reach the backend: $e', isUser: false)));
@@ -161,6 +183,14 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                     style: Theme.of(context).textTheme.labelSmall,
                                   ),
                                 ],
+                                // Phase 9: the plan steps a multi-step task ran.
+                                if (m.steps.isNotEmpty) ...<Widget>[
+                                  const SizedBox(height: 6),
+                                  ...m.steps.map((String s) => Text(
+                                        s,
+                                        style: Theme.of(context).textTheme.labelSmall,
+                                      )),
+                                ],
                                 if (m.isVoice) ...<Widget>[
                                   const SizedBox(height: 6),
                                   Text(
@@ -177,6 +207,32 @@ class _ConversationScreenState extends State<ConversationScreen> {
                   ),
           ),
           if (_sending) const LinearProgressIndicator(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+            child: Row(
+              children: <Widget>[
+                ChoiceChip(
+                  label: const Text('Chat'),
+                  selected: !_taskMode,
+                  onSelected: (_) => setState(() => _taskMode = false),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('Multi-step task'),
+                  selected: _taskMode,
+                  onSelected: (_) => setState(() => _taskMode = true),
+                ),
+                const SizedBox(width: 8),
+                if (_taskMode)
+                  const Expanded(
+                    child: Text(
+                      'One instruction, several steps — e.g. find a video, explain it, compare with your notes, draft a message.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+              ],
+            ),
+          ),
           if (_recording)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),

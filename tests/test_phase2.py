@@ -216,7 +216,7 @@ def test_status_phase2():
     r = client.get("/api/status")
     assert r.status_code == 200
     body = r.json()
-    assert body["phase"] == "8"
+    assert body["phase"] == "9"
     assert body["ollama_model"] == "llama3.1:8b"
     assert body["ollama_reachable"] is False
     assert body["brain_max_history"] == 10

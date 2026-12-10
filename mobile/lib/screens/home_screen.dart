@@ -23,12 +23,15 @@ class _HomeScreenState extends State<HomeScreen> {
   String _voiceStatus = 'Checking voice…';
   bool _listening = false;
   String? _lastTranscript;
+  List<NotificationItem> _notifications = <NotificationItem>[];
+  String? _notificationsError;
 
   @override
   void initState() {
     super.initState();
     _checkStatus();
     _checkVoice();
+    _loadNotifications();
   }
 
   @override
@@ -53,6 +56,22 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _voiceStatus = 'Voice status unknown — backend not reachable');
+    }
+  }
+
+  /// Phase 9: priority-ranked notifications (reminders, responder
+  /// queue, partial tasks). Ranking only — no push notifications.
+  Future<void> _loadNotifications() async {
+    try {
+      final List<NotificationItem> items = await _api.listNotifications(limit: 5);
+      if (!mounted) return;
+      setState(() {
+        _notifications = items;
+        _notificationsError = null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _notificationsError = 'Notifications unavailable — backend not reachable');
     }
   }
 
@@ -105,6 +124,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onRefresh: () async {
           await _checkStatus();
           await _checkVoice();
+          await _loadNotifications();
         },
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -127,6 +147,34 @@ class _HomeScreenState extends State<HomeScreen> {
                 title: Text(_voiceStatus),
                 subtitle: const Text('Speech: Whisper (PC) • Voice replies: Piper (PC)'),
                 trailing: IconButton(icon: const Icon(Icons.refresh), onPressed: _checkVoice),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  ListTile(
+                    leading: const Icon(Icons.notifications),
+                    title: const Text('Notifications'),
+                    subtitle: Text(_notificationsError ?? (_notifications.isEmpty ? 'Nothing needs your attention.' : 'Ranked by priority — reminders, responder queue, tasks.')),
+                    trailing: IconButton(icon: const Icon(Icons.refresh), onPressed: _loadNotifications),
+                  ),
+                  if (_notifications.isNotEmpty)
+                    ..._notifications.map((NotificationItem n) => ListTile(
+                          leading: Icon(
+                            n.kind == 'reminder'
+                                ? Icons.alarm
+                                : n.kind == 'responder'
+                                    ? Icons.mark_email_read
+                                    : Icons.task_alt,
+                            size: 20,
+                          ),
+                          title: Text(n.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          subtitle: n.detail == null ? null : Text(n.detail!),
+                          trailing: Chip(label: Text(n.priority), visualDensity: VisualDensity.compact),
+                        )),
+                ],
               ),
             ),
             const SizedBox(height: 24),

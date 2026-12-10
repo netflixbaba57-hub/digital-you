@@ -64,6 +64,7 @@ POST /api/integrations/{platform}/send      -> {"recipient", "message",
 
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 from pathlib import Path
@@ -112,6 +113,22 @@ from services.responder import (
     list_inbox,
     reject_inbox,
     update_settings,
+)
+from services.tasks import (
+    add_document,
+    ask_document,
+    detect_language,
+    fuzzy_search_memories,
+    get_document,
+    list_documents,
+    list_notifications,
+    list_reminders,
+    list_task_runs,
+    plan_task,
+    resolve_followup,
+    run_task,
+    schedule_reminder,
+    search_history,
 )
 from services.voice import ALLOWED_EXTENSIONS, speak_text, transcribe_file, voice_status
 
@@ -184,8 +201,8 @@ def status() -> dict:
     voice = voice_status()
     return {
         "app": "digital-you",
-        "version": "0.8.0",
-        "phase": "8",
+        "version": "0.9.0",
+        "phase": "9",
         "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
         "ollama_reachable": default_client.is_reachable(),
@@ -203,6 +220,10 @@ def status() -> dict:
         "responder_mode": get_settings()["mode"],
         "responder_pending": sum(1 for i in list_inbox() if i["status"] in ("new", "needs_approval", "decided")),
         "responder_sent": sum(1 for i in list_inbox() if i["status"] == "sent"),
+        "task_runs": len(list_task_runs(limit=1000)),
+        "reminders_pending": len(list_reminders(status="pending", limit=1000)),
+        "documents_count": len(list_documents(limit=1000)),
+        "notifications_count": len(list_notifications(limit=1000)),
     }
 
 
@@ -724,3 +745,179 @@ def reject_responder_inbox(inbox_id: int) -> dict:
 def get_responder_history(limit: int = 100) -> dict:
     """Sent replies + decisions, newest first."""
     return {"history": list_history(limit=max(1, min(limit, 500)))}
+
+
+# --- Advanced intelligence (Phase 9) -----------------------------------------
+
+
+class TaskRunRequest(BaseModel):
+    instruction: str = Field(min_length=1, max_length=4000)
+    history: list[HistoryTurn] | None = None
+
+
+class TaskScheduleRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    remind_at: str = Field(min_length=1, max_length=100)
+    priority: str | None = None
+
+
+class DocumentAskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+
+
+@router.post("/tasks/run", status_code=201)
+def run_complex_task(req: TaskRunRequest) -> dict:
+    """Run a multi-step instruction: plan it, execute the steps in
+    order (video search, explain, memory search, draft a message,
+    ...), and return one combined answer with the per-step plan.
+    A follow-up ("us video ke baare me aur batao") is resolved
+    against ``history`` first. 422 on an empty instruction."""
+    history = (
+        [{"role": t.role, "content": t.content} for t in req.history] if req.history else None
+    )
+    try:
+        return run_task(req.instruction, history=history)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/tasks/history")
+def get_task_history(limit: int = 50) -> dict:
+    """Past multi-step runs, newest first, with their plans."""
+    return {"tasks": list_task_runs(limit=max(1, min(limit, 500)))}
+
+
+@router.get("/tasks/plan")
+def preview_task_plan(instruction: str = Query(min_length=1, max_length=4000)) -> dict:
+    """Show the plan for an instruction without running it.
+    Useful for the app to show 'here is what I will do' first."""
+    return {
+        "instruction": instruction,
+        "language": detect_language(instruction),
+        "plan": plan_task(instruction),
+    }
+
+
+@router.post("/tasks/schedule", status_code=201)
+def schedule_a_task(req: TaskScheduleRequest) -> dict:
+    """Store a reminder for an ISO time, e.g. {"text": "call bhai",
+    "remind_at": "2026-12-10T18:00:00"}. 422 on empty text, a bad
+    time, or a bad priority. Honest limit in the reply: there is no
+    background daemon or push — the reminder only shows in
+    GET /api/notifications while the backend is running."""
+    try:
+        return schedule_reminder(req.text, req.remind_at, req.priority)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/tasks/scheduled")
+def get_scheduled_tasks(status: str | None = None) -> dict:
+    """Stored reminders, soonest first. Filter with ?status=pending."""
+    if status is not None and status not in ("pending", "done", "dismissed"):
+        raise HTTPException(status_code=422, detail=f"invalid status {status!r}")
+    return {"reminders": list_reminders(status=status)}
+
+
+@router.get("/tasks/search-history")
+def search_conversation_history(
+    q: str = Query(min_length=1, max_length=1000),
+    history: str = Query(default=""),
+) -> dict:
+    """Search a conversation history (passed back as JSON in the
+    ``history`` query param) for turns about ``q``. The app keeps
+    the history; the backend only searches what it is given."""
+    try:
+        turns = json.loads(history) if history else []
+    except ValueError:
+        raise HTTPException(status_code=422, detail="history must be a JSON list of turns") from None
+    if not isinstance(turns, list):
+        raise HTTPException(status_code=422, detail="history must be a JSON list of turns")
+    return {"matches": search_history(turns, q)}
+
+
+@router.get("/notifications")
+def get_notifications(limit: int = 50) -> dict:
+    """One priority-ranked notification list: pending reminders
+    (overdue / due soon first), the responder queue, and partial
+    task runs. Ranking only — nothing is pushed to the phone."""
+    return {"notifications": list_notifications(limit=max(1, min(limit, 200)))}
+
+
+@router.post("/documents/upload", status_code=201)
+def upload_document(
+    document: UploadFile = File(...), title: str | None = Form(None)
+) -> dict:
+    """Upload a .txt / .md document the user owns and ask about it
+    later. 400 for a .pdf (text extraction is NOT supported in this
+    phase — upload .txt/.md instead), an unsupported extension, an
+    empty file, or a file over DOCUMENT_MAX_UPLOAD_MB. The text is
+    stored locally only, never committed."""
+    filename = document.filename or ""
+    ext = Path(filename).suffix.lower()
+    if ext == ".pdf":
+        raise HTTPException(
+            status_code=400,
+            detail="PDF text extraction is not supported in this phase — upload a .txt or .md file instead",
+        )
+    if ext not in (".txt", ".md"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"unsupported document format {ext!r}; use .txt or .md",
+        )
+    max_bytes = settings.document_max_upload_mb * 1024 * 1024
+    raw = document.file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="empty document file")
+    if len(raw) > max_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"document too large (max {settings.document_max_upload_mb} MB)",
+        )
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(
+            status_code=400, detail="document is not valid UTF-8 text"
+        ) from None
+    doc_dir = Path(settings.document_upload_dir)
+    if not doc_dir.is_absolute():
+        doc_dir = Path(settings.storage_dir) / doc_dir
+    doc_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = "".join(c if c.isalnum() or c in ("-", "_", ".") else "_" for c in Path(filename).name) or "document.txt"
+    (doc_dir / safe_name).write_text(text, encoding="utf-8")
+    doc_title = (title or "").strip() or Path(safe_name).stem.replace("_", " ").replace("-", " ")
+    return add_document(doc_title, safe_name, text)
+
+
+@router.get("/documents")
+def get_documents() -> dict:
+    """Uploaded documents (list view shows a 500-char preview)."""
+    return {"documents": list_documents()}
+
+
+@router.get("/documents/{doc_id}")
+def get_document_detail(doc_id: int) -> dict:
+    doc = get_document(doc_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    return doc
+
+
+@router.post("/documents/{doc_id}/ask")
+def ask_about_document(doc_id: int, req: DocumentAskRequest) -> dict:
+    """Ask a question about one uploaded document. 404 unknown id.
+    Answers extractively from the document text (or via Ollama when
+    reachable); never invents an answer from outside the document."""
+    result = ask_document(doc_id, req.question)
+    if result is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    return result
+
+
+@router.get("/tasks/fuzzy-search")
+def fuzzy_search_endpoint(q: str = Query(min_length=1, max_length=1000)) -> dict:
+    """Typo-tolerant memory search — e.g. q=colur finds a memory
+    about 'colour'. Each hit says whether it matched semantically
+    or fuzzily."""
+    return {"memories": fuzzy_search_memories(q, limit=10)}
