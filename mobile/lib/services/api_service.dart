@@ -10,6 +10,43 @@ import '../models/memory_item.dart';
 ///   1. `--dart-define BACKEND_URL=...` at `flutter run` time
 ///   2. Saved value in Settings (SharedPreferences)
 ///   3. Default: http://10.0.2.2:8000 (Android emulator alias for the host PC)
+/// One chat reply from the backend, with Phase 2 brain metadata:
+/// which local model (if any) answered, what intent was detected, and
+/// which tool (if any) was used. `source` is "ollama" or "fallback".
+class ChatReply {
+  const ChatReply({
+    required this.reply,
+    required this.source,
+    required this.model,
+    required this.intent,
+    this.tool,
+    this.confidence = 0,
+  });
+
+  factory ChatReply.fromJson(Map<String, dynamic> json) => ChatReply(
+        reply: json['reply'] as String? ?? '',
+        source: json['source'] as String? ?? 'fallback',
+        model: json['model'] as String? ?? '',
+        intent: json['intent'] as String? ?? 'general_chat',
+        tool: json['tool'] as String?,
+        confidence: (json['confidence'] as num?)?.toDouble() ?? 0,
+      );
+
+  final String reply;
+  final String source;
+  final String model;
+  final String intent;
+  final String? tool;
+  final double confidence;
+
+  /// Short label shown under the assistant's message, e.g. "Ollama • llama3.1:8b".
+  String get label {
+    final via = source == 'ollama' ? 'Ollama' : 'Local fallback';
+    final toolPart = tool == null ? '' : ' • $tool';
+    return '$via • $model • $intent$toolPart';
+  }
+}
+
 class ApiService {
   static const String backendUrlKey = 'backend_url';
   static const String defaultBaseUrl = 'http://10.0.2.2:8000';
@@ -31,16 +68,19 @@ class ApiService {
     }
   }
 
-  Future<String> sendChat(String message) async {
+  Future<ChatReply> sendChat(String message, {List<Map<String, String>>? history}) async {
     final http.Response r = await http
         .post(
           _uri('/api/chat'),
           headers: <String, String>{'Content-Type': 'application/json'},
-          body: jsonEncode(<String, String>{'message': message}),
+          body: jsonEncode(<String, dynamic>{
+            'message': message,
+            if (history != null) 'history': history,
+          }),
         )
         .timeout(const Duration(seconds: 60));
     if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
-    return (jsonDecode(r.body) as Map<String, dynamic>)['reply'] as String;
+    return ChatReply.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<List<MemoryItem>> listMemories() async {

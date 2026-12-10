@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import '../models/chat_message.dart';
 import '../services/api_service.dart';
 
-/// Conversation screen — Phase 1: text chat against the local backend.
-/// Voice input/output is Phase 3; the local LLM brain is Phase 2.
+/// Conversation screen — Phase 2: text chat against the local brain.
+/// The assistant message shows which model answered (Ollama) or that it
+/// was a local fallback, plus the detected intent. Voice is Phase 3.
 class ConversationScreen extends StatefulWidget {
   const ConversationScreen({super.key});
 
@@ -33,9 +34,17 @@ class _ConversationScreenState extends State<ConversationScreen> {
       _sending = true;
     });
     try {
-      final reply = await _api.sendChat(text);
+      final reply = await _api.sendChat(
+        text,
+        history: _messages
+            .map((ChatMessage m) => <String, String>{
+                  'role': m.isUser ? 'user' : 'assistant',
+                  'content': m.text,
+                })
+            .toList(),
+      );
       if (!mounted) return;
-      setState(() => _messages.add(ChatMessage(text: reply, isUser: false)));
+      setState(() => _messages.add(ChatMessage(text: reply.reply, isUser: false, meta: reply.label)));
     } catch (e) {
       if (!mounted) return;
       setState(() => _messages.add(ChatMessage(text: 'Could not reach the backend: $e', isUser: false)));
@@ -64,7 +73,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
                           color: m.isUser ? Theme.of(context).colorScheme.primaryContainer : null,
                           child: Padding(
                             padding: const EdgeInsets.all(12),
-                            child: Text(m.text),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(m.text),
+                                if (m.meta != null) ...<Widget>[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    m.meta!,
+                                    style: Theme.of(context).textTheme.labelSmall,
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
                         ),
                       );

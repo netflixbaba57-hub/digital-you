@@ -1,17 +1,27 @@
-# Digital You — Phase 0 + Phase 1
+# Digital You — Phase 0 + Phase 1 + Phase 2
+
+**Mobile application — not a PC application.** Digital You is a Flutter
+**mobile app**; that app is the main product. The FastAPI backend only runs
+on loly's own PC / home server so the phone can reach the local AI brain
+over the LAN. There is no Windows desktop app, desktop GUI, installer, exe,
+or tkinter/console PC app for Digital You, and none will be built.
 
 Standalone, self-hosted personal AI. Free / open-source only.
 No paid AI APIs, no external API keys, no subscriptions for the core system.
 
 - **Mobile app:** Flutter (`mobile/`) — voice-first UI, dashboard, conversation, memory, integrations, settings.
 - **Local backend:** Python + FastAPI (`backend/`) — runs on your own Windows PC / home server.
-- **Local AI brain:** Ollama (pluggable in Phase 1 — the backend talks to Ollama when it is
-  running, and falls back to a clearly-labelled echo stub when it is not; no model is
-  required to run Phase 1).
+- **Local AI brain:** Ollama (Phase 2 — real integration: the backend talks to your
+  local Ollama model, classifies intent locally, and falls back to a
+  clearly-labelled local reply when Ollama is not running; no model is
+  required to run the app, but a pulled model is required for real AI replies).
 - **Memory:** SQLite in Phase 1 (PostgreSQL + pgvector later, Phase 5).
 
-> Honest limits (Phase 1): the AI brain, voice, video learning, personality learning and
-> messaging integrations are **not built yet** — they are Phases 2–8. WhatsApp / Gmail /
+> Honest limits (Phase 2): the local AI brain is built, but a live Ollama model run
+> was **not** tested on this Linux VM (Ollama is not installed here) and the
+> Flutter build was not run here either — both need loly's PC. Voice, video
+> learning, personality learning and messaging integrations are **not built
+> yet** — they are Phases 3–8. WhatsApp / Gmail /
 > Instagram / Facebook can only ever work through their official account permissions and
 > supported integrations; no architecture can guarantee unrestricted access to them.
 
@@ -25,8 +35,9 @@ Install, in this order:
 4. **Flutter SDK** — https://docs.flutter.dev/get-started/install/windows
    (also installs Dart; run `flutter doctor`)
 5. **Android Studio** — https://developer.android.com/studio (for Android SDK + emulator / device testing)
-6. **Ollama** — https://ollama.com/download (optional in Phase 1, required from Phase 2)
-   - After installing, pull a small model when you are ready, e.g. `ollama pull qwen2.5:3b`
+6. **Ollama** — https://ollama.com/download (optional in Phase 1, required from Phase 2 for real AI replies)
+   - After installing, pull the default model: `ollama pull llama3.1:8b`
+   - Lighter alternative on 8 GB RAM: `ollama pull qwen2.5:3b`; also `qwen2.5:7b` / `gemma2:9b`
    - 16 GB RAM is a reasonable start; 32 GB is better for larger models. A GPU helps but is not mandatory.
 
 Verify on Windows (PowerShell):
@@ -74,9 +85,15 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 
 - [ ] App opens on Android, dashboard shows.
 - [ ] Status card shows backend reachable (`/health` OK).
-- [ ] Type a message in Conversation → backend replies (echo / Ollama if running).
+- [ ] Type a message in Conversation → backend replies (Ollama model if running, labelled fallback if not; the label under the reply shows source • model • intent).
 - [ ] Add a memory in Memory screen → it persists after app restart (SQLite on backend).
 - [ ] Works with the phone on the same LAN; no internet needed for core chat/memory.
+
+## Phase 2 — Local AI brain (done, see `docs/PHASE-2.md`)
+
+- Real Ollama client (`/api/tags`, `/api/chat`, `/api/generate`), brain with system prompt + last-10-turn history, local rule-based intent classifier (56 phrasings tested: greeting / time / memory / video / reminder / status / general / unknown), tool selection (`memory_search`, `video_search`, `reminder`).
+- `POST /api/chat` returns `{reply, source, model, intent, tool, confidence}`; `GET /api/models` lists pulled models. When Ollama is down the app answers with a labelled fallback and never crashes.
+- Backend tests: **73 passed, 0 failed** (`pytest tests -v`). Live-model test still needs a PC with Ollama + a pulled model — see `docs/PHASE-2.md`.
 
 ## Project structure
 

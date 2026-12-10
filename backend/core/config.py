@@ -9,7 +9,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     ollama_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen2.5:3b"
+    ollama_model: str = "llama3.1:8b"
+    brain_max_history: int = 10
+    chat_timeout_seconds: float = 60.0
     database_url: str = "sqlite:///./storage/digital_you.db"
     storage_dir: str = "./storage"
     host: str = "0.0.0.0"

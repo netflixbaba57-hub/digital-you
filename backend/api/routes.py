@@ -1,4 +1,12 @@
-"""API routes — Phase 1."""
+"""API routes — Phase 2.
+
+POST /api/chat -> {reply, source, model, intent, tool, confidence}
+  source: "ollama" (local model answered) or "fallback" (Ollama down —
+  a clearly-labelled local reply, never a fake model answer).
+GET  /api/models -> {reachable, models, model} (Ollama model list)
+GET  /api/status -> app/phase/model/reachability
+GET/POST/DELETE /api/memory -> unchanged from Phase 1.
+"""
 
 from __future__ import annotations
 
@@ -7,19 +15,30 @@ from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field
 
 from core.config import settings
+from services.brain import answer
 from services.memory_service import add_memory, delete_memory, list_memories
-from services.ollama_client import chat_with_ollama
+from services.ollama_client import default_client
 
 router = APIRouter()
 
 
+class HistoryTurn(BaseModel):
+    role: str = "user"
+    content: str = ""
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+    history: list[HistoryTurn] | None = None
 
 
 class ChatResponse(BaseModel):
     reply: str
-    source: str  # "ollama" or "echo-stub"
+    source: str  # "ollama" or "fallback"
+    model: str
+    intent: str
+    tool: str | None = None
+    confidence: float
 
 
 class MemoryRequest(BaseModel):
@@ -32,24 +51,32 @@ class MemoryRequest(BaseModel):
 def status() -> dict:
     return {
         "app": "digital-you",
-        "version": "0.1.0",
-        "phase": "1",
+        "version": "0.2.0",
+        "phase": "2",
         "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
-        "ollama_reachable": chat_with_ollama("ping", timeout=2.0) is not None,
+        "ollama_reachable": default_client.is_reachable(),
+        "brain_max_history": settings.brain_max_history,
+        "chat_timeout_seconds": settings.chat_timeout_seconds,
+    }
+
+
+@router.get("/models")
+def models() -> dict:
+    reachable = default_client.is_reachable()
+    return {
+        "reachable": reachable,
+        "models": default_client.list_models() if reachable else [],
+        "model": settings.ollama_model,
     }
 
 
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
-    reply = chat_with_ollama(req.message)
-    if reply:
-        return ChatResponse(reply=reply, source="ollama")
-    # Phase 1 stub — labelled honestly, never presented as a real AI answer.
-    return ChatResponse(
-        reply=f"[Phase 1 echo — Ollama not running yet] You said: {req.message}",
-        source="echo-stub",
+    history = (
+        [{"role": t.role, "content": t.content} for t in req.history] if req.history else None
     )
+    return ChatResponse(**answer(req.message, history=history))
 
 
 @router.get("/memory")

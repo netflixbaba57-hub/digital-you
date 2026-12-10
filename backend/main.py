@@ -1,8 +1,8 @@
-"""Digital You backend — Phase 1.
+"""Digital You backend — Phase 2.
 
 FastAPI app: /health, /api/status, /api/chat, /api/memory.
-Chat talks to a local Ollama server when one is reachable (Phase 2 wiring);
-until then it returns a labelled echo stub — never a fake AI answer.
+Chat talks to a local Ollama server when one is reachable; when it is not,
+the brain returns a clearly-labelled local fallback reply — never a fake AI answer.
 Memory is SQLite in Phase 1 (PostgreSQL + pgvector in Phase 5).
 No paid APIs, no external API keys, no secrets in code.
 """
@@ -29,7 +29,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Digital You", version="0.1.0", description="Local-first personal AI backend (Phase 1).", lifespan=lifespan)
+app = FastAPI(title="Digital You", version="0.2.0", description="Local-first personal AI backend (Phase 2).", lifespan=lifespan)
 
 # LAN access: the phone app connects over the local network.
 # This is a local-network service, not a public server — keep it behind your home LAN.
@@ -44,7 +44,7 @@ app.add_middleware(
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "app": "digital-you", "version": "0.1.0"}
+    return {"status": "ok", "app": "digital-you", "version": "0.2.0"}
 
 
 app.include_router(router, prefix="/api")

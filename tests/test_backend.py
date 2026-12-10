@@ -1,4 +1,5 @@
-"""Backend tests — Phase 1. Run from repo root: python -m pytest tests -v"""
+"""Backend tests — Phase 1 endpoints, updated for the Phase 2 chat contract.
+Run from repo root: python -m pytest tests -v"""
 
 import os
 import sys
@@ -30,17 +31,18 @@ def test_status():
     assert r.status_code == 200
     body = r.json()
     assert body["app"] == "digital-you"
-    assert body["phase"] == "1"
+    assert body["phase"] == "2"
     assert "ollama_reachable" in body
 
 
-def test_chat_echo_when_ollama_down():
-    # No Ollama server in the test env, so the labelled echo stub must answer.
+def test_chat_fallback_when_ollama_down():
+    # No Ollama server in the test env, so the labelled fallback must answer.
     r = client.post("/api/chat", json={"message": "hello digital you"})
     assert r.status_code == 200
     body = r.json()
-    assert body["source"] == "echo-stub"
-    assert "hello digital you" in body["reply"]
+    assert body["source"] == "fallback"
+    assert body["intent"] == "greeting"
+    assert "fallback" in body["reply"].lower()
 
 
 def test_chat_rejects_empty():
