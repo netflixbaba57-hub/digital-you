@@ -221,8 +221,8 @@ def test_chat_still_works_after_personality():
 
 def test_status_is_phase_4():
     body = client.get("/api/status").json()
-    assert body["phase"] == "6"
-    assert body["version"] == "0.6.0"
+    assert body["phase"] == "7"
+    assert body["version"] == "0.7.0"
 
 
 def test_health_still_ok():

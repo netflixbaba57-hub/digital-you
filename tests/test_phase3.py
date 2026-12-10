@@ -75,8 +75,8 @@ def test_voice_status_matches_environment():
 
 def test_voice_status_in_api_status():
     body = client.get("/api/status").json()
-    assert body["phase"] == "6"
-    assert body["version"] == "0.6.0"
+    assert body["phase"] == "7"
+    assert body["version"] == "0.7.0"
     assert body["voice_stt_available"] is False
     assert body["voice_tts_available"] is False
     assert body["voice_wake_word_supported"] is False

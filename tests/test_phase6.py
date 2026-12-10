@@ -317,10 +317,10 @@ def test_extractive_summary_empty():
 
 # --- Status / version --------------------------------------------------------------
 
-def test_status_is_phase_6():
+def test_status_is_phase_7():
     body = client.get("/api/status").json()
-    assert body["phase"] == "6"
-    assert body["version"] == "0.6.0"
+    assert body["phase"] == "7"
+    assert body["version"] == "0.7.0"
     assert isinstance(body["video_count"], int) and body["video_count"] >= 0
     assert isinstance(body["video_ffmpeg_available"], bool)
     assert isinstance(body["video_stt_available"], bool)

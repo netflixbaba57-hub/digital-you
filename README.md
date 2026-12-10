@@ -1,4 +1,4 @@
-# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6
+# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6 + Phase 7
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -29,13 +29,13 @@ No paid AI APIs, no external API keys, no subscriptions for the core system.
   in memory as `educational` so you can ask about it any time. Only
   authorised videos — never downloads online videos.
 
-> Honest limits (Phase 6): real Whisper transcription and live Ollama
-> video summaries were **not** tested on this Linux VM (no
-> faster-whisper / Ollama here — honest-failure + extractive paths
-> were tested instead, and ffmpeg/ffprobe on a real MP4 genuinely was),
-> and the Flutter build was not run here either — both need loly's PC
-> + phone. Video learning and messaging integrations are **not built
-> yet** — they are Phases 6–8. WhatsApp / Gmail /
+> Honest limits (Phase 7): no real platform send or live provider test
+> was run on this Linux VM (no accounts/credentials here — sends were
+> only exercised through mocked provider calls), and the Flutter build
+> was not run here either — both need loly's PC + phone + his own
+> developer accounts. Integrations are **draft-only in the app** in
+> this phase; sending is double-gated on the backend and incoming
+> messages / auto-replies are Phase 8. WhatsApp / Gmail /
 > Instagram / Facebook can only ever work through their official account permissions and
 > supported integrations; no architecture can guarantee unrestricted access to them.
 
@@ -134,6 +134,13 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 - Endpoints: `POST /api/videos/upload`, `GET /api/videos`, `GET /api/videos/{id}`, `DELETE /api/videos/{id}`, `POST /api/videos/{id}/ask`. Asking a video quotes its transcript (extractive, greedy coverage) or answers via Ollama; a failed video answers "not ready" with its honest reason. Chat `find_video` now searches learned videos instead of the old stub message.
 - Mobile: Videos screen with upload + title, status chips, detail page (summary, key points, topics, transcript, ask box). Only authorised videos — the app never downloads online videos.
 - Backend tests: **151 passed, 0 failed** (`pytest tests -v`). Live test passed, including restart persistence (a learned video stays askable after a backend restart). Real Whisper transcription + live Ollama summary + Flutter build still need a PC with ffmpeg / faster-whisper / Ollama / Flutter — see `docs/PHASE-6.md`.
+
+## Phase 7 — Communication integrations (done, see `docs/PHASE-7.md`)
+
+- Official APIs only: WhatsApp Business Cloud, Telegram Bot, Gmail OAuth, Messenger Platform, Instagram Messaging — one connector module per platform in `backend/connectors/`, all sharing one base interface. Snapchat was investigated and has no approved personal-chat API, so there is no Snapchat connector.
+- Endpoints: `GET /api/integrations` (status of all 5, no secrets), `POST /api/integrations/{platform}/test` (dry-run, never sends), `POST /api/integrations/{platform}/draft` (suggested reply from the local brain, `sent: false` always), `POST /api/integrations/{platform}/send` (double-gated: explicit `"approved": true` AND the platform's `*_ENABLED` flag, else 403/409), `GET /api/integrations/audit` (every test/draft/send attempt, no message bodies by default).
+- Mobile: Apps screen is real now — per-platform status cards with can-do / cannot-do / setup guide, Test connection, draft-a-reply box, and the audit log. No send button in the app in this phase.
+- Backend tests: **177 passed, 0 failed** (`pytest tests -v`). Live test passed on a fresh server (not-configured answers, draft, both 403 send gates, audit order, unknown platform 404). A real send or live provider test still needs loly's own developer accounts + credentials — easiest first: Telegram via @BotFather, see `docs/PHASE-7.md`.
 
 ## Project structure
 

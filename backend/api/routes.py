@@ -1,4 +1,4 @@
-"""API routes — Phase 5.
+"""API routes — Phase 7.
 
 POST /api/chat -> {reply, source, model, intent, tool, confidence,
   memory_used, memory_ids} (Phase 5: the brain retrieves relevant
@@ -45,6 +45,21 @@ DELETE /api/videos/{id}    -> deletes the file, the row and its memory
 POST /api/videos/{id}/ask  -> {"question": "..."} -> answer from that
                               video's transcript/summary (Ollama when
                               reachable, extractive quotes otherwise).
+
+Communication integrations (Phase 7, official APIs only — see
+connectors/ and docs/PHASE-7.md; no personal-account automation):
+GET  /api/integrations                      -> status of all 5 platforms
+GET  /api/integrations/audit?limit=         -> audit log (newest first)
+POST /api/integrations/{platform}/test      -> dry-run connectivity check,
+                              never sends a message; 404 unknown platform
+POST /api/integrations/{platform}/draft     -> {"incoming_message": "..."}
+                              -> suggested reply from the brain; never sends
+POST /api/integrations/{platform}/send      -> {"recipient", "message",
+                              "approved": true} — sends ONLY when the
+                              request is explicitly approved AND the
+                              platform's *_ENABLED flag is on in config.
+                              403 otherwise (not approved / sending
+                              disabled), 409 when unconfigured.
 """
 
 from __future__ import annotations
@@ -57,6 +72,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Response, Uploa
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from connectors import get_connector, list_connectors, list_statuses
+from connectors.audit import list_audit, log_audit
 from core.config import settings
 from database.db import get_connection
 from services.brain import answer
@@ -139,13 +156,25 @@ class PersonalityResetRequest(BaseModel):
     confirm: bool = False
 
 
+class IntegrationDraftRequest(BaseModel):
+    incoming_message: str = Field(min_length=1, max_length=4000)
+    sender: str | None = None
+
+
+class IntegrationSendRequest(BaseModel):
+    recipient: str = Field(min_length=1, max_length=500)
+    message: str = Field(min_length=1, max_length=4000)
+    approved: bool = False
+    subject: str | None = None  # Gmail only
+
+
 @router.get("/status")
 def status() -> dict:
     voice = voice_status()
     return {
         "app": "digital-you",
-        "version": "0.6.0",
-        "phase": "6",
+        "version": "0.7.0",
+        "phase": "7",
         "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
         "ollama_reachable": default_client.is_reachable(),
@@ -157,6 +186,9 @@ def status() -> dict:
         "video_count": len(list_videos(limit=1000)),
         "video_ffmpeg_available": voice["ffmpeg_available"],
         "video_stt_available": voice["stt_available"],
+        "integrations_count": len(list_connectors()),
+        "integrations_configured": sum(1 for c in list_connectors() if c.is_configured()),
+        "integrations_sending_enabled": sum(1 for c in list_connectors() if c.sending_enabled()),
     }
 
 
@@ -455,4 +487,115 @@ def ask_about_video(video_id: int, req: VideoAskRequest) -> dict:
     result = ask_video(video_id, req.question)
     if result is None:  # pragma: no cover - get_video above already checked
         raise HTTPException(status_code=404, detail="video not found")
+    return result
+
+
+# --- Communication integrations (Phase 7) ------------------------------------
+
+
+def _integration_or_404(platform: str):
+    """The connector for ``platform`` or a 404 for an unknown id."""
+    connector = get_connector(platform)
+    if connector is None:
+        raise HTTPException(status_code=404, detail=f"unknown platform {platform!r}")
+    return connector
+
+
+@router.get("/integrations")
+def get_integrations() -> dict:
+    """Status of all five platforms — configured or not, what each
+    official API can and cannot do, and what to set in .env. No
+    secrets are ever returned here."""
+    return {"integrations": list_statuses()}
+
+
+@router.get("/integrations/audit")
+def get_integrations_audit(limit: int = 100) -> dict:
+    """Audit log for integrations: every test / draft / send attempt,
+    newest first. No message bodies are stored by default."""
+    return {"audit": list_audit(limit=max(1, min(limit, 500)))}
+
+
+@router.post("/integrations/{platform}/test")
+def test_integration(platform: str) -> dict:
+    """Dry-run connectivity check for one platform. Never sends a
+    message. Unconfigured platforms answer honestly with
+    ``status: "not_configured"`` (HTTP 200) instead of failing."""
+    connector = _integration_or_404(platform)
+    result = connector.test_connection()
+    log_audit(platform, "test", result.get("status", "unknown"))
+    return result
+
+
+@router.post("/integrations/{platform}/draft")
+def draft_integration_reply(platform: str, req: IntegrationDraftRequest) -> dict:
+    """Generate a suggested reply to an incoming message, using the
+    local brain (Ollama when reachable, labelled fallback otherwise).
+    This NEVER sends anything — it only returns the draft, for the
+    user to approve in Phase 8. The audit log records the attempt,
+    never the message body (unless the user opted in)."""
+    connector = _integration_or_404(platform)
+    result = answer(req.incoming_message)
+    log_audit(
+        platform,
+        "draft",
+        "draft_generated",
+        f"draft generated via brain, intent {result['intent']}, source {result['source']}",
+    )
+    return {
+        "platform": platform,
+        "display_name": connector.display_name,
+        "draft": result["reply"],
+        "intent": result["intent"],
+        "source": result["source"],
+        "model": result["model"],
+        "sent": False,
+        "note": (
+            "Draft only — nothing was sent. Sending needs an explicit "
+            "approval and the platform's *_ENABLED flag (Phase 8)."
+        ),
+    }
+
+
+@router.post("/integrations/{platform}/send")
+def send_integration_message(platform: str, req: IntegrationSendRequest) -> dict:
+    """Send one message — double-gated, on purpose.
+
+    1. The request must carry ``"approved": true`` (explicit approval).
+    2. The platform's ``*_ENABLED`` flag must be on in backend/.env.
+    3. The platform must be configured (credentials present).
+
+    Gate failures are 403 / 403 / 409 and are audit-logged as rejected.
+    A configured, enabled, approved send goes to the platform's
+    official API; a provider refusal is a 502 with the honest reason.
+    """
+    connector = _integration_or_404(platform)
+    if not req.approved:
+        log_audit(platform, "send", "rejected_not_approved")
+        raise HTTPException(
+            status_code=403,
+            detail="Sending needs explicit approval: send {\"approved\": true} for this message.",
+        )
+    if not connector.sending_enabled():
+        log_audit(platform, "send", "rejected_sending_disabled")
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Sending is disabled for {connector.display_name}. "
+                "Enable it explicitly in backend/.env (see docs/PHASE-7.md)."
+            ),
+        )
+    if not connector.is_configured():
+        log_audit(platform, "send", "rejected_not_configured")
+        raise HTTPException(
+            status_code=409,
+            detail=f"{connector.display_name} is not configured — set it up first (see docs/PHASE-7.md).",
+        )
+    kwargs: dict = {}
+    if req.subject:
+        kwargs["subject"] = req.subject
+    result = connector.send_message(req.recipient, req.message, **kwargs)
+    log_audit(platform, "send", result.get("status", "unknown"))
+    if not result.get("sent"):
+        raise HTTPException(status_code=502, detail=result.get("message", "send failed"))
     return result

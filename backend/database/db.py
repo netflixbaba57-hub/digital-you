@@ -75,4 +75,16 @@ def init_db() -> None:
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        # Phase 7: communication integrations audit log — every test /
+        # draft / send attempt, with no message bodies by default.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS integration_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                platform TEXT NOT NULL,
+                action TEXT NOT NULL,
+                status TEXT NOT NULL,
+                detail TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
         conn.commit()

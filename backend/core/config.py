@@ -22,6 +22,35 @@ class Settings(BaseSettings):
     # Video (Phase 6). Uploads: relative to storage_dir, or absolute.
     video_upload_dir: str = "videos"
     video_max_upload_mb: int = 100
+    # Communication integrations (Phase 7) — official APIs only, all
+    # credentials from .env, never committed. Sending is OFF by default
+    # on every platform (``*_enabled``); see docs/PHASE-7.md.
+    # Audit log stores no message bodies unless this is explicitly true.
+    integrations_audit_log_bodies: bool = False
+    # WhatsApp Business Cloud API (Meta Graph API).
+    whatsapp_enabled: bool = False
+    whatsapp_access_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_business_account_id: str = ""
+    whatsapp_api_version: str = "v21.0"
+    # Telegram Bot API (@BotFather token).
+    telegram_enabled: bool = False
+    telegram_bot_token: str = ""
+    # Gmail API (OAuth 2.0). Access token is optional — when absent the
+    # refresh token is exchanged for one at call time.
+    gmail_enabled: bool = False
+    gmail_client_id: str = ""
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""
+    gmail_access_token: str = ""
+    # Facebook Messenger Platform + Instagram Messaging API (Graph API).
+    messenger_enabled: bool = False
+    facebook_page_access_token: str = ""
+    facebook_page_id: str = ""
+    facebook_api_version: str = "v21.0"
+    instagram_enabled: bool = False
+    instagram_access_token: str = ""
+    instagram_account_id: str = ""
     database_url: str = "sqlite:///./storage/digital_you.db"
     # Memory (Phase 5). Local hashing embeddings: duplicate threshold
     # (cosine >= this merges instead of storing twice) and search
