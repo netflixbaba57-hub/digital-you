@@ -233,8 +233,8 @@ def status() -> dict:
     voice = voice_status()
     body = {
         "app": "digital-you",
-        "version": "1.0.0",
-        "phase": "10",
+        "version": "1.1.0",
+        "phase": "11",
         "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
         "ollama_reachable": default_client.is_reachable(),
@@ -1000,8 +1000,8 @@ def get_security_status() -> dict:
     counts = data_counts()
     return {
         "app": "digital-you",
-        "version": "1.0.0",
-        "phase": "10",
+        "version": "1.1.0",
+        "phase": "11",
         "encryption_enabled": enc["enabled"],
         "encryption_key_source": enc["key_source"],
         "encryption_key_file_exists": enc["key_file_exists"],

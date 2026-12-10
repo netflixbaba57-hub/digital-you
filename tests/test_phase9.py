@@ -78,12 +78,12 @@ ROADMAP = (
 # --- Status / plan ------------------------------------------------------------
 
 
-def test_status_is_phase_10_with_task_fields():
+def test_status_is_phase_11_with_task_fields():
     r = client.get("/api/status")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["phase"] == "10"
-    assert body["version"] == "1.0.0"
+    assert body["phase"] == "11"
+    assert body["version"] == "1.1.0"
     assert "task_runs" in body
     assert "reminders_pending" in body
     assert "documents_count" in body

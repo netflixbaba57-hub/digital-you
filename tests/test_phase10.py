@@ -186,8 +186,8 @@ def test_token_api_never_returns_values():
 def test_security_status():
     _seed_memory()
     body = client.get("/api/security/status").json()
-    assert body["phase"] == "10"
-    assert body["version"] == "1.0.0"
+    assert body["phase"] == "11"
+    assert body["version"] == "1.1.0"
     assert body["encryption_enabled"] is True
     assert body["encryption_key_source"] in ("env", "file")
     assert body["backup_available"] is True

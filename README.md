@@ -1,4 +1,4 @@
-# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6 + Phase 7 + Phase 8 + Phase 9 + Phase 10
+# Digital You — v1.1.0 (Phases 0–11, final deployment)
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -40,6 +40,24 @@ No paid AI APIs, no external API keys, no subscriptions for the core system.
 > approval in the app. WhatsApp / Gmail / Instagram / Facebook can
 > only ever work through their official account permissions and
 > supported integrations; no architecture can guarantee unrestricted access to them.
+
+## Install — start here
+
+**Read [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)** — the single
+complete install guide (PC backend + Ollama + voice/video tools +
+phone app + first-run checklist + troubleshooting). Short version:
+
+```powershell
+git clone https://github.com/netflixbaba57-hub/digital-you.git
+cd digital-you
+.\scripts\install-backend.bat
+.\scripts\start-backend.bat
+# then in mobile/: flutter run --dart-define BACKEND_URL=http://<PC-LAN-IP>:8000
+```
+
+Check the system any time with the backend running:
+`python backend\scripts\healthcheck.py` — no FAIL rows means ready.
+Full final summary: [`docs/FINAL-SYSTEM.md`](docs/FINAL-SYSTEM.md).
 
 ## Phase 0 — Windows setup
 
@@ -166,16 +184,25 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 - Mobile: biometric lock on startup (Settings → Security, `local_auth`, graceful when the device has no biometrics), backup export/restore + erase buttons in Settings, and an orange Offline banner on Home when the backend is unreachable. Still no HTTPS — plain HTTP on the LAN only, keep the backend off the internet. No background jobs / Celery yet — video processing stays synchronous-but-bounded.
 - Backend tests: **249 passed, 0 failed** (`pytest tests -v`, Phase 10: 15 new). Live test on a fresh server: export → import round-trip restored a deleted memory, erase wiped everything (only the `data_erased` audit row left), key + token files are 0600, headers present. No Flutter build, no biometric test on a real device, no iOS build, no battery test — all need loly's PC + phone. See `docs/PHASE-10.md`.
 
+## Phase 11 — Final deployment (done, see `docs/PHASE-11.md` + `docs/DEPLOYMENT.md` + `docs/FINAL-SYSTEM.md`)
+
+- No new features, no new endpoints. Deployment pack only: `scripts/install-backend.bat` (Python check → `.env` copy only if missing → `.venv` → `pip install -r requirements.txt`), `scripts/start-backend.bat` (refuses before install, serves `0.0.0.0:8000`), `scripts/stop-backend.bat` (kills only the PID listening on port 8000).
+- New system healthcheck (`backend/scripts/healthcheck.py`, stdlib only): checks `/health`, `/api/status`, `/api/models`, `/api/voice/status`, `/api/integrations`, `/api/security/status` and prints a PASS / WARN / FAIL table, exit 0 = no FAIL, 1 = a FAIL. WARN is expected on a fresh install (Ollama off, no voice tools, no platforms configured). Prints no secrets.
+- Version bump to **v1.1.0 / phase "11"**, updated consistently: `backend/main.py`, `backend/api/routes.py` (status + security/status), `mobile/pubspec.yaml` (`1.1.0+2`), Settings → About, and the 15 status assertions in the tests. Backup *format* version stays `1.0.0` (format unchanged).
+- Backend tests: **256 passed, 0 failed** (`pytest tests -q`, Phase 11: 7 new healthcheck tests). Live healthcheck against a fresh uvicorn on a temp DB: core PASS, 3 WARN (Ollama / voice / integrations not set up on this VM), 0 FAIL; server killed afterwards.
+- NOT tested here: Flutter/APK build (no Flutter on this VM — no APK built or claimed), iOS build (no macOS/Xcode), live Ollama/Whisper/Piper, real platform sends, biometric/battery on a real device, and the `.bat` scripts were not executed (Linux VM — loly runs them on his PC).
+
 ## Project structure
 
 ```
 digital-you/
-├── mobile/        Flutter app (digital_you)
-├── backend/       FastAPI backend
+├── mobile/        Flutter app (digital_you) — the main product
+├── backend/       FastAPI backend (+ scripts/healthcheck.py)
+├── scripts/       Windows backend install / start / stop (.bat)
 ├── ai_models/     Local model notes (models themselves are NOT committed)
 ├── storage/       Local data (never committed)
 ├── tests/         Backend pytest suite
-├── docs/          Phase notes
+├── docs/          Phase notes + DEPLOYMENT.md + FINAL-SYSTEM.md
 ├── CHANGELOG.md
 └── PROJECT-PLAN.md
 ```

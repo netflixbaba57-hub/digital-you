@@ -85,8 +85,8 @@ def test_status_is_phase_8_with_integration_counts():
     r = client.get("/api/status")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["phase"] == "10"
-    assert body["version"] == "1.0.0"
+    assert body["phase"] == "11"
+    assert body["version"] == "1.1.0"
     assert body["integrations_count"] == 5
     assert body["integrations_configured"] == 0
     assert body["integrations_sending_enabled"] == 0

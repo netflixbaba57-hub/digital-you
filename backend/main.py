@@ -1,4 +1,7 @@
-"""Digital You backend — Phase 10.
+"""Digital You backend — Phase 11 (final deployment).
+
+Features from Phases 1–10; Phase 11 adds only the deployment pack
+(scripts + docs + healthcheck), no new endpoints.
 
 FastAPI app: /health, /api/status, /api/chat, /api/memory, /api/voice/*,
 /api/personality/*, /api/videos/*, /api/integrations/*, /api/responder/*,
@@ -52,8 +55,8 @@ from core.config import settings
 from database.db import init_db
 from services.security import rate_limiter
 
-APP_VERSION = "1.0.0"
-APP_PHASE = "10"
+APP_VERSION = "1.1.0"
+APP_PHASE = "11"
 
 # Endpoints where abuse matters (brain, backup, erase, security):
 # rate-limited per client IP. Ordinary reads (memory list, videos,
@@ -112,7 +115,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Digital You", version=APP_VERSION, description="Local-first personal AI backend (Phase 10).", lifespan=lifespan)
+app = FastAPI(title="Digital You", version=APP_VERSION, description="Local-first personal AI backend (Phase 11 — final deployment).", lifespan=lifespan)
 
 # LAN access: the phone app connects over the local network.
 # This is a local-network service, not a public server — keep it behind your home LAN.

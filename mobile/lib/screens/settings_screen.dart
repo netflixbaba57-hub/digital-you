@@ -354,7 +354,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('About'),
-            subtitle: Text('Digital You v1.0.0 — Phase 10. Free / open-source only, no paid AI APIs. Data stays on your own PC.'),
+            subtitle: Text('Digital You v1.1.0 — Phase 11 (final deployment). Free / open-source only, no paid AI APIs. Data stays on your own PC.'),
           ),
         ],
       ),
