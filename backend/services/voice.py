@@ -1,0 +1,212 @@
+"""Voice pipeline — Phase 3 (mobile app voice control).
+
+Abstraction over local, free/open-source speech tools. Nothing here calls
+a cloud API and nothing needs an API key:
+
+  STT  faster-whisper (Whisper) — optional; model is downloaded by
+       faster-whisper on first use, or set VOICE_STT_MODEL to a local
+       model name/path. When the package is not installed, transcription
+       is reported unavailable instead of crashing.
+  TTS  Piper — optional; needs a Piper voice model (.onnx + .onnx.json)
+       on disk, configured with VOICE_TTS_MODEL. When Piper or the voice
+       model is missing, synthesis is reported unavailable.
+  Audio ffmpeg — used only to normalise uploads to 16 kHz mono WAV when
+       ffmpeg is present; uploads that are already WAV are used as-is,
+       so the pipeline also works with no ffmpeg at all.
+
+Every public function fails soft: it returns (result, reason) or a status
+dict with honest availability flags. The API layer turns "unavailable"
+into HTTP 503 with a clear message — never a 500, never a fake transcript.
+"""
+
+from __future__ import annotations
+
+import io
+import shutil
+import subprocess
+import wave
+from pathlib import Path
+
+from core.config import settings
+
+# Optional dependencies are detected, never imported at module load, so the
+# backend starts and serves chat/memory even when no voice tool is installed.
+def _spec_available(module: str) -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec(module) is not None
+
+
+FASTER_WHISPER_AVAILABLE = _spec_available("faster_whisper")
+PIPER_AVAILABLE = _spec_available("piper")
+
+ALLOWED_EXTENSIONS = {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm"}
+
+# Cached model instances (loaded lazily, once per process).
+_whisper_model = None
+_piper_voice = None
+
+
+def ffmpeg_available() -> bool:
+    return shutil.which("ffmpeg") is not None
+
+
+def _resolve_tts_model_path() -> Path | None:
+    """Piper voice model (.onnx). Accepts an absolute path, or a filename
+    under <storage>/voices/ (the documented place to put voice models)."""
+    raw = (settings.voice_tts_model or "").strip()
+    if not raw:
+        return None
+    p = Path(raw)
+    if p.is_file():
+        return p
+    candidate = Path(settings.storage_dir) / "voices" / raw
+    if candidate.is_file():
+        return candidate
+    return None
+
+
+def tts_available() -> bool:
+    """True only when Piper is installed AND a voice model file exists."""
+    return bool(PIPER_AVAILABLE) and _resolve_tts_model_path() is not None
+
+
+def voice_status() -> dict:
+    """Honest capability report for GET /api/voice/status."""
+    tts_path = _resolve_tts_model_path()
+    return {
+        "stt_available": bool(FASTER_WHISPER_AVAILABLE),
+        "stt_engine": "faster-whisper" if FASTER_WHISPER_AVAILABLE else None,
+        "stt_model": settings.voice_stt_model,
+        "tts_available": tts_available(),
+        "tts_engine": "piper" if PIPER_AVAILABLE else None,
+        "tts_model": str(tts_path) if tts_path else settings.voice_tts_model,
+        "ffmpeg_available": ffmpeg_available(),
+        "wake_word_supported": False,
+        "wake_word_note": (
+            "openWakeWord is Phase 3 optional and is NOT bundled: wake-word "
+            "detection needs an on-device model and is not available in this build."
+        ),
+    }
+
+
+def _normalise_to_wav(src: Path) -> Path:
+    """Return a 16 kHz mono WAV for Whisper. WAV uploads are used as-is;
+    anything else is converted with ffmpeg when available. Raises
+    ValueError with a human message when conversion is impossible."""
+    if src.suffix.lower() == ".wav":
+        return src
+    if not ffmpeg_available():
+        raise ValueError(
+            "this audio format needs ffmpeg to convert, and ffmpeg is not "
+            "installed on the backend machine"
+        )
+    out = src.with_suffix(".norm.wav")
+    proc = subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(src),
+            "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(out),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode != 0 or not out.is_file():
+        raise ValueError(f"ffmpeg could not convert this audio file: {proc.stderr.strip()[-300:]}")
+    return out
+
+
+def transcribe_file(audio_path: str | Path, language: str | None = None) -> tuple[dict | None, str | None]:
+    """Transcribe an audio file. Returns (result, None) on success or
+    (None, reason) when transcription is unavailable / failed.
+
+    Result: {"text", "language", "duration_seconds", "segments"}.
+    The model is loaded lazily on first use; faster-whisper downloads the
+    named model (e.g. "tiny") from Hugging Face on first use, so the first
+    real transcription needs internet once, then works offline.
+    """
+    if not FASTER_WHISPER_AVAILABLE:
+        return None, (
+            "speech recognition is not available: faster-whisper is not installed. "
+            "Install it with: pip install -r backend/requirements-voice.txt "
+            "and restart the backend."
+        )
+    path = Path(audio_path)
+    if not path.is_file():
+        return None, "audio file not found"
+    try:
+        wav_path = _normalise_to_wav(path)
+    except ValueError as exc:
+        return None, str(exc)
+
+    try:
+        from faster_whisper import WhisperModel
+    except Exception as exc:  # pragma: no cover - import already probed
+        return None, f"faster-whisper could not be imported: {exc}"
+
+    global _whisper_model
+    try:
+        if _whisper_model is None:
+            _whisper_model = WhisperModel(
+                settings.voice_stt_model, device="cpu", compute_type="int8"
+            )
+        segments, info = _whisper_model.transcribe(
+            str(wav_path), language=language or None, vad_filter=True
+        )
+        text_parts: list[str] = []
+        seg_list: list[dict] = []
+        for seg in segments:
+            text_parts.append(seg.text.strip())
+            seg_list.append({"start": seg.start, "end": seg.end, "text": seg.text.strip()})
+        return {
+            "text": " ".join(p for p in text_parts if p).strip(),
+            "language": info.language,
+            "duration_seconds": round(float(info.duration), 2),
+            "segments": seg_list,
+        }, None
+    except Exception as exc:
+        return None, f"transcription failed: {exc}"
+
+
+def _wav_duration_seconds(path: Path) -> float:
+    try:
+        with wave.open(str(path), "rb") as wf:
+            return round(wf.getnframes() / max(wf.getframerate(), 1), 2)
+    except Exception:
+        return 0.0
+
+
+def speak_text(text: str) -> tuple[bytes | None, str | None]:
+    """Synthesise ``text`` to WAV bytes with Piper. Returns (wav_bytes, None)
+    on success or (None, reason) when TTS is unavailable."""
+    if not PIPER_AVAILABLE:
+        return None, (
+            "text-to-speech is not available: piper-tts is not installed. "
+            "Install it with: pip install -r backend/requirements-voice.txt "
+            "and restart the backend."
+        )
+    model_path = _resolve_tts_model_path()
+    if model_path is None:
+        return None, (
+            "text-to-speech is not available: no Piper voice model installed. "
+            "Download a voice (e.g. en_US-lessac-medium) into "
+            "storage/voices/ and set VOICE_TTS_MODEL to its .onnx filename."
+        )
+    try:
+        from piper import PiperVoice
+    except Exception as exc:  # pragma: no cover - import already probed
+        return None, f"piper-tts could not be imported: {exc}"
+
+    global _piper_voice
+    try:
+        if _piper_voice is None:
+            _piper_voice = PiperVoice.load(str(model_path))
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(_piper_voice.config.sample_rate)
+            _piper_voice.synthesize(text, wf)
+        return buf.getvalue(), None
+    except Exception as exc:
+        return None, f"speech synthesis failed: {exc}"

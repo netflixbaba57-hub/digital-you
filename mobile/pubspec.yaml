@@ -1,7 +1,7 @@
 name: digital_you
-description: "Digital You — standalone, self-hosted personal AI (Phase 1)."
+description: "Digital You — standalone, self-hosted personal AI (Phase 3)."
 publish_to: "none"
-version: 0.1.0+1
+version: 0.3.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -12,6 +12,11 @@ dependencies:
     sdk: flutter
   http: ^1.2.2
   shared_preferences: ^2.2.3
+  # Voice (Phase 3): record audio, play TTS replies, microphone permission.
+  record: ^5.1.2
+  audioplayers: ^6.4.0
+  permission_handler: ^11.3.1
+  path_provider: ^2.1.2
 
 dev_dependencies:
   flutter_test:

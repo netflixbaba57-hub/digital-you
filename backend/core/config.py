@@ -12,6 +12,13 @@ class Settings(BaseSettings):
     ollama_model: str = "llama3.1:8b"
     brain_max_history: int = 10
     chat_timeout_seconds: float = 60.0
+    # Voice (Phase 3). faster-whisper model name ("tiny"/"base"/"small") and
+    # Piper voice model (.onnx filename under storage/voices/, or full path).
+    voice_stt_model: str = "tiny"
+    voice_tts_model: str = "en_US-lessac-medium.onnx"
+    # Relative to storage_dir, or an absolute path.
+    voice_upload_dir: str = "uploads"
+    voice_max_upload_mb: int = 25
     database_url: str = "sqlite:///./storage/digital_you.db"
     storage_dir: str = "./storage"
     host: str = "0.0.0.0"

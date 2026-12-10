@@ -1,4 +1,4 @@
-# Digital You — Phase 0 + Phase 1 + Phase 2
+# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -15,13 +15,19 @@ No paid AI APIs, no external API keys, no subscriptions for the core system.
   local Ollama model, classifies intent locally, and falls back to a
   clearly-labelled local reply when Ollama is not running; no model is
   required to run the app, but a pulled model is required for real AI replies).
+- **Voice:** local Whisper STT + Piper TTS (Phase 3 — optional tools; the
+  app records on the phone, your PC transcribes and speaks back; when the
+  tools are not installed the app says so honestly instead of faking it.
+  No wake word yet — openWakeWord is optional, not bundled).
 - **Memory:** SQLite in Phase 1 (PostgreSQL + pgvector later, Phase 5).
 
-> Honest limits (Phase 2): the local AI brain is built, but a live Ollama model run
-> was **not** tested on this Linux VM (Ollama is not installed here) and the
-> Flutter build was not run here either — both need loly's PC. Voice, video
-> learning, personality learning and messaging integrations are **not built
-> yet** — they are Phases 3–8. WhatsApp / Gmail /
+> Honest limits (Phase 3): voice is built, but a real Whisper
+> transcription / Piper reply was **not** tested on this Linux VM
+> (neither tool is installed here) and the Flutter build was not run
+> here either — both need loly's PC + phone. The live Ollama model run
+> is still untested for the same reason. Video learning, personality
+> learning and messaging integrations are **not built yet** — they are
+> Phases 4–8. WhatsApp / Gmail /
 > Instagram / Facebook can only ever work through their official account permissions and
 > supported integrations; no architecture can guarantee unrestricted access to them.
 
@@ -94,6 +100,12 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 - Real Ollama client (`/api/tags`, `/api/chat`, `/api/generate`), brain with system prompt + last-10-turn history, local rule-based intent classifier (56 phrasings tested: greeting / time / memory / video / reminder / status / general / unknown), tool selection (`memory_search`, `video_search`, `reminder`).
 - `POST /api/chat` returns `{reply, source, model, intent, tool, confidence}`; `GET /api/models` lists pulled models. When Ollama is down the app answers with a labelled fallback and never crashes.
 - Backend tests: **73 passed, 0 failed** (`pytest tests -v`). Live-model test still needs a PC with Ollama + a pulled model — see `docs/PHASE-2.md`.
+
+## Phase 3 — Voice control (done, see `docs/PHASE-3.md`)
+
+- Local Whisper STT (`POST /api/voice/transcribe`, multipart audio → text) and Piper TTS (`POST /api/voice/speak`, text → WAV), plus `GET /api/voice/status` with honest availability flags. Both tools are optional: when not installed the endpoints answer 503 with a clear message and the app shows it — never a fake transcript or fake audio.
+- Mobile: tap-to-talk mic on Home and in Chat (record → transcribe → auto-send), speaker button on assistant replies (Piper playback, tap again to interrupt), Cancel while recording, voice-status card on Home. No wake word yet (openWakeWord optional, not bundled).
+- Backend tests: **88 passed, 0 failed** (`pytest tests -v`). Real voice test still needs a PC with `backend/requirements-voice.txt` installed + a Piper voice model, and the phone app — see `docs/PHASE-3.md`.
 
 ## Project structure
 

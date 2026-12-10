@@ -2,10 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_message.dart';
 import '../services/api_service.dart';
+import '../services/voice_service.dart';
 
-/// Conversation screen — Phase 2: text chat against the local brain.
-/// The assistant message shows which model answered (Ollama) or that it
-/// was a local fallback, plus the detected intent. Voice is Phase 3.
+/// Conversation screen — Phase 2 text chat + Phase 3 voice.
+/// Mic button in the input row: tap to record, tap again to stop and
+/// transcribe — the transcript is sent as a chat message automatically.
+/// Speaker button on each assistant message plays it back with Piper TTS
+/// (tap again to stop). While recording, a Cancel button discards it.
+/// When Whisper/Piper are not installed on the backend, the app shows the
+/// backend's honest message instead of a fake transcript or fake audio.
 class ConversationScreen extends StatefulWidget {
   const ConversationScreen({super.key});
 
@@ -15,27 +20,31 @@ class ConversationScreen extends StatefulWidget {
 
 class _ConversationScreenState extends State<ConversationScreen> {
   final ApiService _api = ApiService();
+  final VoiceService _voice = VoiceService();
   final TextEditingController _controller = TextEditingController();
   final List<ChatMessage> _messages = <ChatMessage>[];
   bool _sending = false;
+  bool _recording = false;
+  int _speakingIndex = -1;
 
   @override
   void dispose() {
     _controller.dispose();
+    _voice.dispose();
     super.dispose();
   }
 
-  Future<void> _send() async {
-    final text = _controller.text.trim();
-    if (text.isEmpty || _sending) return;
+  Future<void> _send([String? text]) async {
+    final String message = (text ?? _controller.text).trim();
+    if (message.isEmpty || _sending) return;
     _controller.clear();
     setState(() {
-      _messages.add(ChatMessage(text: text, isUser: true));
+      _messages.add(ChatMessage(text: message, isUser: true, isVoice: text != null));
       _sending = true;
     });
     try {
       final reply = await _api.sendChat(
-        text,
+        message,
         history: _messages
             .map((ChatMessage m) => <String, String>{
                   'role': m.isUser ? 'user' : 'assistant',
@@ -53,6 +62,57 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+  Future<void> _onMicPressed() async {
+    if (_recording) {
+      setState(() => _recording = false);
+      try {
+        final String? text = await _voice.stopRecordingAndTranscribe();
+        if (text != null && mounted) await _send(text);
+      } on VoiceUnavailableException catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Voice error: $e')));
+      }
+      return;
+    }
+    final bool started = await _voice.startRecording();
+    if (!mounted) return;
+    if (!started) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Microphone permission denied — allow it in Android Settings.')),
+      );
+      return;
+    }
+    setState(() => _recording = true);
+  }
+
+  Future<void> _cancelRecording() async {
+    await _voice.stopRecordingAndTranscribe(cancelled: true);
+    if (mounted) setState(() => _recording = false);
+  }
+
+  Future<void> _onSpeakerPressed(int index) async {
+    if (_speakingIndex == index) {
+      await _voice.stopSpeaking();
+      if (mounted) setState(() => _speakingIndex = -1);
+      return;
+    }
+    setState(() => _speakingIndex = index);
+    try {
+      await _voice.speak(_messages[index].text);
+    } on VoiceUnavailableException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Voice error: $e')));
+    } finally {
+      if (mounted) setState(() => _speakingIndex = -1);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -61,7 +121,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
         children: <Widget>[
           Expanded(
             child: _messages.isEmpty
-                ? const Center(child: Text('Say hello — your Digital You answers from your own PC.'))
+                ? const Center(child: Text('Say hello — type, or tap the mic to talk.'))
                 : ListView.builder(
                     padding: const EdgeInsets.all(12),
                     itemCount: _messages.length,
@@ -77,11 +137,34 @@ class _ConversationScreenState extends State<ConversationScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
                               children: <Widget>[
-                                Text(m.text),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Flexible(child: Text(m.text)),
+                                    if (!m.isUser) ...<Widget>[
+                                      const SizedBox(width: 4),
+                                      InkWell(
+                                        onTap: () => _onSpeakerPressed(i),
+                                        child: Icon(
+                                          _speakingIndex == i ? Icons.volume_off : Icons.volume_up,
+                                          size: 18,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
                                 if (m.meta != null) ...<Widget>[
                                   const SizedBox(height: 6),
                                   Text(
                                     m.meta!,
+                                    style: Theme.of(context).textTheme.labelSmall,
+                                  ),
+                                ],
+                                if (m.isVoice) ...<Widget>[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'via voice',
                                     style: Theme.of(context).textTheme.labelSmall,
                                   ),
                                 ],
@@ -94,10 +177,27 @@ class _ConversationScreenState extends State<ConversationScreen> {
                   ),
           ),
           if (_sending) const LinearProgressIndicator(),
+          if (_recording)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: <Widget>[
+                  const Icon(Icons.mic, color: Colors.red),
+                  const SizedBox(width: 8),
+                  const Expanded(child: Text('Listening… tap the mic again to stop')),
+                  TextButton(onPressed: _cancelRecording, child: const Text('Cancel')),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.all(8),
             child: Row(
               children: <Widget>[
+                IconButton(
+                  icon: Icon(_recording ? Icons.mic : Icons.mic_none, color: _recording ? Colors.red : null),
+                  onPressed: _sending ? null : _onMicPressed,
+                  tooltip: 'Tap to talk',
+                ),
                 Expanded(
                   child: TextField(
                     controller: _controller,
@@ -106,7 +206,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                IconButton.filled(icon: const Icon(Icons.send), onPressed: _send),
+                IconButton.filled(icon: const Icon(Icons.send), onPressed: _sending ? null : () => _send()),
               ],
             ),
           ),

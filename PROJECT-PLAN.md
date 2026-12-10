@@ -6,7 +6,7 @@ for the core system. Sequential: test each phase before starting the next.
 - [x] **Phase 0 — Prepare environment** (Windows: VS Code, Flutter, Python, Ollama, Git, Android Studio)
 - [x] **Phase 1 — Application foundation** (Flutter app + FastAPI backend + SQLite memory stub; see `docs/PHASE-0-1.md` for test evidence and the one honest gap: Flutter build not run on this Linux VM)
 - [x] **Phase 2 — Local AI brain** (Ollama / llama.cpp: Llama / Qwen / Gemma, intent, context, tools) — done 2026-12-10; see `docs/PHASE-2.md`. Tests 73 PASS, 0 FAIL. Honest gap: no live Ollama model run and no Flutter build on this Linux VM — both need loly's PC.
-- [ ] **Phase 3 — Voice control** (Whisper / whisper.cpp, Piper, openWakeWord, Silero VAD, FFmpeg)
+- [x] **Phase 3 — Voice control** (Whisper / whisper.cpp, Piper, openWakeWord, Silero VAD, FFmpeg) — done 2026-12-10; see `docs/PHASE-3.md`. Tests 88 PASS, 0 FAIL. Honest gap: no real Whisper/Piper run and no Flutter build on this Linux VM — both need loly's PC + phone. Wake word (openWakeWord) is optional and NOT bundled.
 - [ ] **Phase 4 — Personality & voice** (style learning from your own samples; F5-TTS voice, your recordings only; never pretends to be literally you, no commitments/transactions without authorisation)
 - [ ] **Phase 5 — Permanent memory** (SQLite → PostgreSQL + pgvector, embeddings, semantic search, categories)
 - [ ] **Phase 6 — Video learning** (FFmpeg + Whisper + vision-language model, transcript/summary indexed in memory)

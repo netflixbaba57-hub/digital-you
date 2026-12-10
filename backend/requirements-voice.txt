@@ -1,0 +1,14 @@
+# Optional voice dependencies — Phase 3 (Whisper STT + Piper TTS).
+# These are NOT in requirements.txt: they are large, need system libraries
+# (onnxruntime, ctranslate2) and can fail on some machines. Install them
+# only if you want real voice transcription / synthesis on the backend:
+#
+#   pip install -r requirements-voice.txt
+#
+# The backend runs fine without them — /api/voice/status then reports
+# stt_available/tts_available as false, and /api/voice/transcribe and
+# /api/voice/speak answer 503 with a clear message instead of crashing.
+# faster-whisper downloads its model (VOICE_STT_MODEL, default "tiny")
+# from Hugging Face on first use — that first download needs internet once.
+faster-whisper==1.0.3
+piper-tts==1.2.0

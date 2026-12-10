@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../services/voice_service.dart';
 import '../widgets/mic_button.dart';
 
-/// Home / dashboard — mic-centred. Phase 1: status + quick actions only.
+/// Home / dashboard — mic-centred. Phase 3: tap the mic to talk.
+/// Tap once to start recording, tap again to stop and transcribe (Whisper
+/// on your own PC). A second tap while recording stops it; "Cancel"
+/// discards the recording. If Whisper is not installed on the backend the
+/// app shows the backend's honest message instead of a fake transcript.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -13,13 +18,23 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final ApiService _api = ApiService();
+  final VoiceService _voice = VoiceService();
   String _status = 'Checking backend…';
+  String _voiceStatus = 'Checking voice…';
   bool _listening = false;
+  String? _lastTranscript;
 
   @override
   void initState() {
     super.initState();
     _checkStatus();
+    _checkVoice();
+  }
+
+  @override
+  void dispose() {
+    _voice.dispose();
+    super.dispose();
   }
 
   Future<void> _checkStatus() async {
@@ -30,12 +45,67 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _checkVoice() async {
+    try {
+      final VoiceStatus s = await _voice.getStatus();
+      if (!mounted) return;
+      setState(() => _voiceStatus = s.label);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _voiceStatus = 'Voice status unknown — backend not reachable');
+    }
+  }
+
+  Future<void> _onMicPressed() async {
+    if (_listening) {
+      // Stop and transcribe.
+      setState(() => _listening = false);
+      try {
+        final String? text = await _voice.stopRecordingAndTranscribe();
+        if (!mounted) return;
+        if (text == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Nothing heard — try again, a little closer to the mic.')),
+          );
+          return;
+        }
+        setState(() => _lastTranscript = text);
+      } on VoiceUnavailableException catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Voice error: $e')));
+      }
+      return;
+    }
+    final bool started = await _voice.startRecording();
+    if (!mounted) return;
+    if (!started) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Microphone permission denied — allow it in Android Settings.')),
+      );
+      return;
+    }
+    setState(() => _listening = true);
+  }
+
+  Future<void> _cancelRecording() async {
+    await _voice.stopRecordingAndTranscribe(cancelled: true);
+    if (!mounted) return;
+    setState(() => _listening = false);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Recording cancelled.')));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Digital You')),
       body: RefreshIndicator(
-        onRefresh: _checkStatus,
+        onRefresh: () async {
+          await _checkStatus();
+          await _checkVoice();
+        },
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: <Widget>[
@@ -50,22 +120,50 @@ class _HomeScreenState extends State<HomeScreen> {
                 trailing: IconButton(icon: const Icon(Icons.refresh), onPressed: _checkStatus),
               ),
             ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.mic),
+                title: Text(_voiceStatus),
+                subtitle: const Text('Speech: Whisper (PC) • Voice replies: Piper (PC)'),
+                trailing: IconButton(icon: const Icon(Icons.refresh), onPressed: _checkVoice),
+              ),
+            ),
             const SizedBox(height: 24),
             Center(
               child: MicButton(
                 listening: _listening,
-                onPressed: () {
-                  // Phase 3 wires this to real speech recognition (Whisper).
-                  // Phase 1: visual state only, with an honest note.
-                  setState(() => _listening = !_listening);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Voice input arrives in Phase 3 — type in Chat for now.')),
-                  );
-                },
+                onPressed: _onMicPressed,
               ),
             ),
             const SizedBox(height: 8),
-            const Center(child: Text('Tap the mic to talk (Phase 3)')),
+            Center(
+              child: Text(_listening ? 'Listening… tap the mic again to stop' : 'Tap the mic to talk'),
+            ),
+            if (_listening) ...<Widget>[
+              const SizedBox(height: 8),
+              Center(
+                child: TextButton.icon(
+                  icon: const Icon(Icons.close),
+                  label: const Text('Cancel recording'),
+                  onPressed: _cancelRecording,
+                ),
+              ),
+            ],
+            if (_lastTranscript != null) ...<Widget>[
+              const SizedBox(height: 16),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.record_voice_over),
+                  title: const Text('You said'),
+                  subtitle: Text(_lastTranscript!),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => setState(() => _lastTranscript = null),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             const Text('Quick actions', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
@@ -82,10 +180,12 @@ class _HomeScreenState extends State<HomeScreen> {
             const Card(
               child: ListTile(
                 leading: Icon(Icons.info_outline),
-                title: Text('Phase 1'),
+                title: Text('Phase 3 — Voice control'),
                 subtitle: Text(
-                  'Local backend + memory stub are live. Local AI brain (Phase 2), '
-                  'voice (Phase 3) and video learning (Phase 6) come next — one phase at a time.',
+                  'Tap the mic to talk: the phone records, your PC transcribes '
+                  'it with Whisper and can speak replies back with Piper. '
+                  'No wake word yet (openWakeWord is optional, not bundled), '
+                  'and no cloud service is used for voice.',
                 ),
               ),
             ),

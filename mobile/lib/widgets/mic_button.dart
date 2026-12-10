@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
-/// Big round mic button for the home screen. Visual only in Phase 1;
-/// real speech recognition (Whisper) is wired in Phase 3.
+/// Big round mic button for the home screen. Phase 3 wires it to real
+/// speech recording (Whisper on the backend); the parent screen owns the
+/// recording state and shows listening / transcript feedback.
 class MicButton extends StatelessWidget {
   const MicButton({super.key, required this.listening, required this.onPressed});
 
