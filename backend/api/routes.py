@@ -1,4 +1,18 @@
-"""API routes — Phase 3.
+"""API routes — Phase 4.
+
+POST /api/chat -> {reply, source, model, intent, tool, confidence}
+  source: "ollama" (local model answered) or "fallback" (Ollama down —
+  a clearly-labelled local reply, never a fake model answer).
+GET  /api/models -> {reachable, models, model} (Ollama model list)
+GET  /api/status -> app/phase/model/reachability (+ voice availability)
+GET/POST/DELETE /api/memory -> unchanged from Phase 1.
+
+Personality (Phase 4, local style learning — no voice clone here):
+POST /api/personality/samples  -> {"text": "..."} -> stored sample + profile
+GET  /api/personality/profile  -> learned style profile (or learned:false)
+POST /api/personality/reset    -> {"confirm": true} deletes all samples
+GET  /api/personality/style-test?prompt=... -> a reply in the learned style
+  (via the brain: Ollama when reachable, labelled fallback otherwise).
 
 POST /api/chat -> {reply, source, model, intent, tool, confidence}
   source: "ollama" (local model answered) or "fallback" (Ollama down —
@@ -24,7 +38,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -32,6 +46,12 @@ from core.config import settings
 from services.brain import answer
 from services.memory_service import add_memory, delete_memory, list_memories
 from services.ollama_client import default_client
+from services.personality import (
+    add_sample,
+    build_personality_prompt,
+    get_profile,
+    reset_profile,
+)
 from services.voice import ALLOWED_EXTENSIONS, speak_text, transcribe_file, voice_status
 
 router = APIRouter()
@@ -66,13 +86,21 @@ class SpeakRequest(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class PersonalitySampleRequest(BaseModel):
+    text: str = Field(min_length=3, max_length=10000)
+
+
+class PersonalityResetRequest(BaseModel):
+    confirm: bool = False
+
+
 @router.get("/status")
 def status() -> dict:
     voice = voice_status()
     return {
         "app": "digital-you",
-        "version": "0.3.0",
-        "phase": "3",
+        "version": "0.4.0",
+        "phase": "4",
         "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
         "ollama_reachable": default_client.is_reachable(),
@@ -117,6 +145,53 @@ def remove_memory(memory_id: int) -> dict:
     if not delete_memory(memory_id):
         raise HTTPException(status_code=404, detail="memory not found")
     return {"deleted": memory_id}
+
+
+# --- Personality (Phase 4) ---------------------------------------------------
+
+
+@router.post("/personality/samples", status_code=201)
+def post_personality_sample(req: PersonalitySampleRequest) -> dict:
+    """Store one of the user's own messages as a style sample. The profile
+    is recomputed from all samples, so every sample immediately counts."""
+    try:
+        return add_sample(req.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/personality/profile")
+def get_personality_profile() -> dict:
+    return get_profile()
+
+
+@router.post("/personality/reset")
+def post_personality_reset(req: PersonalityResetRequest) -> dict:
+    """Delete all personality samples. Requires {"confirm": true}."""
+    try:
+        return reset_profile(req.confirm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/personality/style-test")
+def personality_style_test(prompt: str = Query(min_length=1, max_length=4000)) -> dict:
+    """Answer one prompt in the learned style, via the brain (Ollama when
+    reachable, labelled fallback otherwise). ``style_applied`` is True only
+    when a profile has actually been learned from samples."""
+    profile = get_profile()
+    result = answer(prompt)
+    return {
+        "prompt": prompt,
+        "reply": result["reply"],
+        "source": result["source"],
+        "model": result["model"],
+        "intent": result["intent"],
+        "style_applied": bool(profile.get("learned")),
+        "profile": profile,
+        # The safety guard is always part of the prompt the brain sends.
+        "safety_guard_applied": "not literally" in build_personality_prompt(profile),
+    }
 
 
 # --- Voice (Phase 3) -------------------------------------------------------

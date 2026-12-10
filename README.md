@@ -1,4 +1,4 @@
-# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3
+# Digital You — Phase 0 + Phase 1 + Phase 2 + Phase 3 + Phase 4
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -19,15 +19,10 @@ No paid AI APIs, no external API keys, no subscriptions for the core system.
   app records on the phone, your PC transcribes and speaks back; when the
   tools are not installed the app says so honestly instead of faking it.
   No wake word yet — openWakeWord is optional, not bundled).
+- **Personality:** style learning from your own messages (Phase 4 — SQLite samples, Roman Urdu / English mix, tone, greeting, reply length; safety guard: never literally you, never commits to meetings/payments). F5-TTS voice cloning is research/optional only — NOT bundled.
 - **Memory:** SQLite in Phase 1 (PostgreSQL + pgvector later, Phase 5).
 
-> Honest limits (Phase 3): voice is built, but a real Whisper
-> transcription / Piper reply was **not** tested on this Linux VM
-> (neither tool is installed here) and the Flutter build was not run
-> here either — both need loly's PC + phone. The live Ollama model run
-> is still untested for the same reason. Video learning, personality
-> learning and messaging integrations are **not built yet** — they are
-> Phases 4–8. WhatsApp / Gmail /
+> Honest limits (Phase 4): a real styled Ollama reply was **not** tested on this Linux VM (no Ollama here — mocked-Ollama + fallback paths only) and the Flutter build was not run here either — both need loly's PC + phone. Voice cloning is not built. Video learning and messaging integrations are **not built yet** — they are Phases 5–8. WhatsApp / Gmail /
 > Instagram / Facebook can only ever work through their official account permissions and
 > supported integrations; no architecture can guarantee unrestricted access to them.
 
@@ -106,6 +101,13 @@ alias for the host PC). The Settings screen also lets you type the backend URL i
 - Local Whisper STT (`POST /api/voice/transcribe`, multipart audio → text) and Piper TTS (`POST /api/voice/speak`, text → WAV), plus `GET /api/voice/status` with honest availability flags. Both tools are optional: when not installed the endpoints answer 503 with a clear message and the app shows it — never a fake transcript or fake audio.
 - Mobile: tap-to-talk mic on Home and in Chat (record → transcribe → auto-send), speaker button on assistant replies (Piper playback, tap again to interrupt), Cancel while recording, voice-status card on Home. No wake word yet (openWakeWord optional, not bundled).
 - Backend tests: **88 passed, 0 failed** (`pytest tests -v`). Real voice test still needs a PC with `backend/requirements-voice.txt` installed + a Piper voice model, and the phone app — see `docs/PHASE-3.md`.
+
+## Phase 4 — Personality & voice style (done, see `docs/PHASE-4.md`)
+
+- Style learning from your own messages: Settings → Personality — add samples, see the learned profile (language, tone, greeting, reply length), Test my style, Reset. Backend endpoints: `POST /api/personality/samples`, `GET /api/personality/profile`, `POST /api/personality/reset`, `GET /api/personality/style-test`.
+- Safety guard in every brain prompt: the AI is never literally you, never agrees to meetings/payments/purchases, never discloses private info.
+- Voice cloning NOT built: F5-TTS is research/optional only — no recordings, no voice model.
+- Backend tests: **106 passed, 0 failed** (`pytest tests -v`). Live Ollama styled reply + Flutter build still need a PC with Ollama/Flutter — see `docs/PHASE-4.md`.
 
 ## Project structure
 

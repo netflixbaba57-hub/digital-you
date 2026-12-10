@@ -23,6 +23,7 @@ from core.config import settings
 from services.intent import IntentResult, classify
 from services.memory_service import list_memories
 from services.ollama_client import OllamaClient, default_client
+from services.personality import build_personality_prompt, get_profile
 
 SYSTEM_PROMPT = (
     "You are Digital You, a helpful personal AI assistant running entirely "
@@ -60,7 +61,14 @@ def _fallback_reply(message: str, result: IntentResult, context: str) -> str:
     """Deterministic local reply used only when Ollama is unreachable."""
     tag = "[fallback — Ollama not reachable, local reply]"
     if result.intent == "greeting":
-        return f"{tag} Salam! Main Digital You hoon, aapka apna local AI. Ollama abhi nahi chal raha, is liye main local reply de raha hoon. Aap kya poochna chahte hain?"
+        # Use the user's own greeting style when one has been learned.
+        try:
+            profile = get_profile()
+            greeting = profile.get("greeting_style") or "none"
+        except Exception:
+            greeting = "none"
+        hello = "Salam" if greeting == "none" else greeting
+        return f"{tag} {hello}! Main Digital You hoon, aapka apna local AI. Ollama abhi nahi chal raha, is liye main local reply de raha hoon. Aap kya poochna chahte hain?"
     if result.intent == "ask_time":
         now = datetime.now().strftime("%I:%M %p, %A %d %B %Y")
         return f"{tag} Abhi ka time hai: {now}."
@@ -112,7 +120,10 @@ def answer(
     # Try the local model first (cheap reachability check avoids a long
     # generate timeout when Ollama is simply not running).
     if ollama.is_reachable():
-        messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
+        # Phase 4: the system prompt now carries the learned personality
+        # style plus the safety guard (never literally loly, no commitments).
+        system_prompt = SYSTEM_PROMPT + "\n\n" + build_personality_prompt()
+        messages: list[dict] = [{"role": "system", "content": system_prompt}]
         for turn in (history or [])[-settings.brain_max_history :]:
             if isinstance(turn, dict) and turn.get("role") in ("user", "assistant"):
                 messages.append({"role": turn["role"], "content": str(turn.get("content", ""))})

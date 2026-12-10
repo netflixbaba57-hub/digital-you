@@ -1,5 +1,14 @@
 # CHANGELOG — Digital You
 
+## v0.4.0 — Phase 4: Personality & voice style (2026-12-10)
+- New personality module (`backend/services/personality.py`): learns loly's writing style from his own messages, stored locally in SQLite (`personality_samples` table). Profile computed on demand — sample count, avg words/sentence, greeting style, closings, Roman Urdu ratio, preferred language, tone, reply length, top words. Word-boundary greeting detection (live-test catch: "abhi" counted as "Hi" — fixed + regression test).
+- Brain integration: Ollama system prompt now carries the learned style + a non-negotiable safety guard — the AI is NOT literally loly, never claims to be him, never agrees to meetings/payments/purchases/commitments, never discloses private info. Fallback greeting uses the learned greeting when one exists.
+- New API: `POST /api/personality/samples` (201, 422 if <3 chars), `GET /api/personality/profile`, `POST /api/personality/reset` (needs `{"confirm": true}`, else 400), `GET /api/personality/style-test?prompt=...` (brain reply + `style_applied` + `safety_guard_applied`). Version 0.4.0, phase "4".
+- Mobile: Settings → Personality section (profile summary, top words, add-sample field, Test my style, Reset with confirm dialog); `ApiService` gained `PersonalityProfile` + personality calls. No new dependencies, no new config.
+- Voice cloning NOT built: F5-TTS is research/optional only — no recordings used, no voice model stored (see `docs/PHASE-4.md`). Piper (Phase 3) still speaks replies in a stock voice.
+- Tests: pytest suite now **106 passed, 0 failed** (Phase 1–3: 88, Phase 4: 18 new). One fix during testing: older tests hardcoded phase "3"/version "0.3.0" — updated to "4"/"0.4.0".
+- NOT tested here: live Ollama styled reply (no Ollama on this VM — mocked-Ollama + fallback paths only), Flutter build (no Flutter on this VM), voice cloning (not built), and the 100-real-message style check (needs loly's own samples on his phone).
+
 ## v0.3.0 — Phase 3: Voice control (2026-12-10)
 - New voice pipeline (`backend/services/voice.py`): local faster-whisper STT (lazy model load, ffmpeg normalisation for non-WAV uploads) + Piper TTS (WAV synthesis from a voice model in `storage/voices/`). Both optional and detected, never imported at load — the backend runs fine without them.
 - New API: `GET /api/voice/status` (honest availability flags), `POST /api/voice/transcribe` (multipart audio → `{text, language, duration_seconds, segments}`; 503 when Whisper missing, 400 empty/unsupported/oversize, 422 no file; uploads deleted after processing), `POST /api/voice/speak` (text → WAV; 503 when Piper/voice model missing). `/api/status` now also reports voice availability; version 0.3.0, phase "3".

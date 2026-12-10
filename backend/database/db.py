@@ -32,4 +32,14 @@ def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        # Phase 4: personality samples — the user's own messages, stored
+        # locally only. The learned profile is computed from these rows
+        # (see services/personality.py); no voice model lives here.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS personality_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
         conn.commit()
