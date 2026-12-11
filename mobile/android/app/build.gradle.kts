@@ -29,6 +29,14 @@ android {
         versionName = flutter.versionName
     }
 
+    lint {
+        // GitHub Actions build with Java 17: Android lint crashes in
+        // lintVitalAnalyzeRelease (List.removeLast is Java 21).
+        // Skip release lint so assembleRelease can produce the APK.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
