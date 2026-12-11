@@ -23,6 +23,9 @@ FILES = (
     "network-engineer-qa.jsonl",
     "server-manager-qa.jsonl",
     "extra-topics-qa.jsonl",
+    "couples-conversation-qa.jsonl",
+    "commercial-conversation-qa.jsonl",
+    "textile-conversation-qa.jsonl",
 )
 
 

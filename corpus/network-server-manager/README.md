@@ -13,6 +13,14 @@ Files:
 - `extra-topics-qa.jsonl` — 20 Q&A rows (CCTV/NVR, PBX/Elastix,
   Windows RDS multi-user, MikroTik hotspot, guest Wi-Fi, PoE, UPS,
   documentation, office setup checklist)
+- `couples-conversation-qa.jsonl` — 30 Q&A rows (couples communication,
+  respect, conflict, family, daily life)
+- `commercial-conversation-qa.jsonl` — 30 Q&A rows (sales, negotiation,
+  credit, stock, customers, partnership, import/export, LC)
+- `textile-conversation-qa.jsonl` — 30 Q&A rows (GSM, yarn count,
+  weaving/knitting, dyeing, printing, stitching, export orders, quality)
+
+Total: 160 Q&A rows.
 - `seed_corpus.py` — loads every row into Digital You memory through
   `POST /api/memory` (category `educational`), so the brain retrieves it
   semantically when answering. Safe to re-run; duplicates are merged.
