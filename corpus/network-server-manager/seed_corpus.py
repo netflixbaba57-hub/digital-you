@@ -19,7 +19,11 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ("network-engineer-qa.jsonl", "server-manager-qa.jsonl")
+FILES = (
+    "network-engineer-qa.jsonl",
+    "server-manager-qa.jsonl",
+    "extra-topics-qa.jsonl",
+)
 
 
 def post_memory(base: str, content: str) -> dict:

@@ -10,6 +10,9 @@ Files:
 
 - `network-engineer-qa.jsonl` — 25 Q&A rows (networking)
 - `server-manager-qa.jsonl` — 25 Q&A rows (servers)
+- `extra-topics-qa.jsonl` — 20 Q&A rows (CCTV/NVR, PBX/Elastix,
+  Windows RDS multi-user, MikroTik hotspot, guest Wi-Fi, PoE, UPS,
+  documentation, office setup checklist)
 - `seed_corpus.py` — loads every row into Digital You memory through
   `POST /api/memory` (category `educational`), so the brain retrieves it
   semantically when answering. Safe to re-run; duplicates are merged.

@@ -19,3 +19,4 @@ faster-whisper==1.0.3
 # piper`` still works in 1.9.0, deprecated in favour of ``piper_tts``).
 # Verified live 2026-12-10.
 piper-tts==1.9.0
+requests
