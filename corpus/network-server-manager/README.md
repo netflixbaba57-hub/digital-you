@@ -1,0 +1,30 @@
+# Network Engineer + Server Manager Corpus
+
+Roman Urdu / English Q&A corpus that teaches Digital You to answer like a
+network engineer and server manager: pfSense, MikroTik, ESXi, NAT and port
+forwarding, VPN, VLAN, DNS/DHCP, Wi-Fi, queues/QoS, Ubuntu/systemd,
+Docker, backups, monitoring, SSH security, Ollama, faster-whisper and
+Piper voice setup, and incident handling.
+
+Files:
+
+- `network-engineer-qa.jsonl` — 25 Q&A rows (networking)
+- `server-manager-qa.jsonl` — 25 Q&A rows (servers)
+- `seed_corpus.py` — loads every row into Digital You memory through
+  `POST /api/memory` (category `educational`), so the brain retrieves it
+  semantically when answering. Safe to re-run; duplicates are merged.
+
+Seed the live backend (VM 20):
+
+```bash
+cd ~/digital-you && git pull
+python3 corpus/network-server-manager/seed_corpus.py http://localhost:8000
+```
+
+Then ask the app a network question, e.g. "port forward kaam nahi kar
+raha, kya check karun?" — the reply should use the corpus memory
+(`memory_used=true` in the chat response).
+
+This corpus is original training material written for loly's Digital You;
+it contains no passwords, no private IPs beyond documentation examples,
+and no third-party copyrighted text.
