@@ -26,6 +26,8 @@ FILES = (
     "couples-conversation-qa.jsonl",
     "commercial-conversation-qa.jsonl",
     "textile-conversation-qa.jsonl",
+    "hospital-conversation-qa.jsonl",
+    "construction-conversation-qa.jsonl",
 )
 
 

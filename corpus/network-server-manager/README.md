@@ -20,7 +20,14 @@ Files:
 - `textile-conversation-qa.jsonl` — 30 Q&A rows (GSM, yarn count,
   weaving/knitting, dyeing, printing, stitching, export orders, quality)
 
-Total: 160 Q&A rows.
+- `hospital-conversation-qa.jsonl` — 30 Q&A rows (OPD, emergency triage,
+  vitals, lab reports, surgery consent, ward/ICU, pharmacy, first aid,
+  discharge, billing/insurance; general information, not medical advice)
+- `construction-conversation-qa.jsonl` — 30 Q&A rows (estimate/BOQ,
+  concrete grades, steel, foundation, curing, brickwork, tiles, paint,
+  waterproofing, plumbing/electrical, safety, contractor payment)
+
+Total: 220 Q&A rows.
 - `seed_corpus.py` — loads every row into Digital You memory through
   `POST /api/memory` (category `educational`), so the brain retrieves it
   semantically when answering. Safe to re-run; duplicates are merged.
