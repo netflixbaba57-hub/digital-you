@@ -1,5 +1,12 @@
 class ChatMessage {
-  const ChatMessage({required this.text, required this.isUser, this.meta, this.isVoice = false, this.steps = const <String>[]});
+  const ChatMessage({
+    required this.text,
+    required this.isUser,
+    this.meta,
+    this.isVoice = false,
+    this.steps = const <String>[],
+    this.imageBase64,
+  });
 
   final String text;
   final bool isUser;
@@ -12,4 +19,8 @@ class ChatMessage {
 
   /// Phase 9: the plan steps a multi-step task ran, shown under the reply.
   final List<String> steps;
+
+  /// Locally generated image (flowchart / poster PNG, base64) shown
+  /// inside the chat bubble when the user asks for an image or flowchart.
+  final String? imageBase64;
 }

@@ -11,3 +11,4 @@ cryptography==44.0.0
 # Voice tools (Whisper STT + Piper TTS) are OPTIONAL and live in
 # requirements-voice.txt — they are not installed with the core backend,
 # so a failed voice install can never break chat/memory. See that file.
+Pillow==11.0.0

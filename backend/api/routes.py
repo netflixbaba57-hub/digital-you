@@ -157,6 +157,7 @@ from services.tasks import (
     schedule_reminder,
     search_history,
 )
+from services.image_gen import detect_image_request, generate_image, image_available
 from services.voice import ALLOWED_EXTENSIONS, speak_text, transcribe_file, voice_status
 
 router = APIRouter()
@@ -181,6 +182,8 @@ class ChatResponse(BaseModel):
     confidence: float
     memory_used: bool = False  # Phase 5: a stored memory answered this
     memory_ids: list[int] = []
+    image_base64: str | None = None  # local flowchart/poster PNG, when asked
+    image_kind: str | None = None  # "flowchart" or "image"
 
 
 class MemoryRequest(BaseModel):
@@ -277,8 +280,56 @@ def models() -> dict:
     }
 
 
+class ImageRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=4000)
+    kind: str | None = None  # "flowchart", "image", or auto-detect
+
+
+@router.post("/images/generate")
+def images_generate(req: ImageRequest) -> dict:
+    """Generate a local PNG (flowchart/diagram/poster) from words.
+
+    No cloud API: Pillow draws it on the backend PC. Honest scope in
+    services/image_gen.py — diagram/poster style, not photorealistic.
+    """
+    result = generate_image(req.prompt, kind=req.kind)
+    if not result.get("ok"):
+        raise HTTPException(status_code=503, detail=result.get("error"))
+    return result
+
+
+@router.get("/images/status")
+def images_status() -> dict:
+    return {"available": image_available(), "engine": "pillow-local",
+            "kinds": ["flowchart", "image"]}
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
+    # Image / flowchart requests are drawn locally and returned inside
+    # the chat reply so the app shows the picture in the conversation.
+    kind = detect_image_request(req.message)
+    if kind:
+        result = generate_image(req.message, kind=kind)
+        if result.get("ok"):
+            return ChatResponse(
+                reply=result["reply"],
+                source="local-image",
+                model="pillow",
+                intent="image_generation",
+                tool=kind,
+                confidence=1.0,
+                image_base64=result["image_base64"],
+                image_kind=kind,
+            )
+        return ChatResponse(
+            reply=result.get("error", "Image nahi ban saki."),
+            source="local-image",
+            model="pillow",
+            intent="image_generation",
+            tool=kind,
+            confidence=0.0,
+        )
     history = (
         [{"role": t.role, "content": t.content} for t in req.history] if req.history else None
     )

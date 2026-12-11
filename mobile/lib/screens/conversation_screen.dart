@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../models/chat_message.dart';
@@ -74,7 +76,12 @@ class _ConversationScreenState extends State<ConversationScreen> {
               .toList(),
         );
         if (!mounted) return;
-        setState(() => _messages.add(ChatMessage(text: reply.reply, isUser: false, meta: reply.label)));
+        setState(() => _messages.add(ChatMessage(
+              text: reply.reply,
+              isUser: false,
+              meta: reply.label,
+              imageBase64: reply.imageBase64,
+            )));
       }
     } catch (e) {
       if (!mounted) return;
@@ -176,6 +183,18 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                     ],
                                   ],
                                 ),
+                                // Locally generated image / flowchart in chat.
+                                if (m.imageBase64 != null) ...<Widget>[
+                                  const SizedBox(height: 8),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Image.memory(
+                                      base64Decode(m.imageBase64!),
+                                      width: 320,
+                                      fit: BoxFit.contain,
+                                    ),
+                                  ),
+                                ],
                                 if (m.meta != null) ...<Widget>[
                                   const SizedBox(height: 6),
                                   Text(

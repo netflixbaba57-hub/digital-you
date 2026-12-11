@@ -23,6 +23,8 @@ class ChatReply {
     this.confidence = 0,
     this.memoryUsed = false,
     this.memoryIds = const <int>[],
+    this.imageBase64,
+    this.imageKind,
   });
 
   factory ChatReply.fromJson(Map<String, dynamic> json) => ChatReply(
@@ -34,6 +36,8 @@ class ChatReply {
         confidence: (json['confidence'] as num?)?.toDouble() ?? 0,
         memoryUsed: json['memory_used'] as bool? ?? false,
         memoryIds: (json['memory_ids'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => (e as num).toInt()).toList(),
+        imageBase64: json['image_base64'] as String?,
+        imageKind: json['image_kind'] as String?,
       );
 
   final String reply;
@@ -44,6 +48,11 @@ class ChatReply {
   final double confidence;
   final bool memoryUsed;
   final List<int> memoryIds;
+
+  /// Locally generated flowchart/poster PNG (base64), when the user
+  /// asked the chat to make an image or flowchart.
+  final String? imageBase64;
+  final String? imageKind;
 
   /// Short label shown under the assistant's message, e.g. "Ollama • llama3.1:8b".
   String get label {
