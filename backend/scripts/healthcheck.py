@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
@@ -109,10 +110,13 @@ CHECKS = [
 ]
 
 
-def fetch(base_url: str, path: str, timeout: float) -> tuple[int | None, dict | None, str]:
+def fetch(base_url: str, path: str, timeout: float, token: str = "") -> tuple[int | None, dict | None, str]:
     """Return (http_status, parsed_json_or_None, error_message)."""
     url = base_url.rstrip("/") + path
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8")), ""
@@ -124,11 +128,35 @@ def fetch(base_url: str, path: str, timeout: float) -> tuple[int | None, dict | 
         return None, None, f"error: {exc}"
 
 
+def _login_token(base_url: str, timeout: float) -> str:
+    """Login with HEALTHCHECK_USERNAME/PASSWORD env (multi-user auth)."""
+    username = os.environ.get("HEALTHCHECK_USERNAME", "")
+    password = os.environ.get("HEALTHCHECK_PASSWORD", "")
+    if not username or not password:
+        return ""
+    req = urllib.request.Request(
+        base_url.rstrip("/") + "/api/auth/login",
+        data=json.dumps({"username": username, "password": password}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8")).get("token", "")
+    except Exception:
+        return ""
+
+
 def run_checks(base_url: str, timeout: float = 5.0) -> list[dict]:
     """Run every check; each row is {check, endpoint, result, detail}."""
+    token = _login_token(base_url, timeout)
     rows: list[dict] = []
     for label, path, checker in CHECKS:
-        status, body, error = fetch(base_url, path, timeout)
+        status, body, error = fetch(base_url, path, timeout, token)
+        if status == 401 and not token:
+            rows.append({"check": label, "endpoint": path, "result": "WARN",
+                         "detail": "login required (AUTH_REQUIRED) — set HEALTHCHECK_USERNAME/PASSWORD to check fully"})
+            continue
         if body is None:
             rows.append(
                 {
