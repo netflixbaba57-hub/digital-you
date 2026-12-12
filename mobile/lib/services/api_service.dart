@@ -10,7 +10,7 @@ import '../models/memory_item.dart';
 /// Base URL priority:
 ///   1. `--dart-define BACKEND_URL=...` at `flutter run` time
 ///   2. Saved value in Settings (SharedPreferences)
-///   3. Default: http://10.0.2.2:8000 (Android emulator alias for the host PC)
+///   3. Default: http://103.177.241.50:1123 (Android emulator alias for the host PC)
 /// One chat reply from the backend, with Phase 2 brain metadata:
 /// which local model (if any) answered, what intent was detected, and
 /// which tool (if any) was used. `source` is "ollama" or "fallback".
@@ -451,7 +451,7 @@ class ApiService {
     await clearAuth();
   }
 
-  static const String defaultBaseUrl = 'http://10.0.2.2:8000';
+  static const String defaultBaseUrl = 'http://103.177.241.50:1123';
 
   final String baseUrl;
 

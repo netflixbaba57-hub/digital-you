@@ -18,17 +18,45 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _username = TextEditingController();
   final TextEditingController _password = TextEditingController();
+  final TextEditingController _backendUrl = TextEditingController();
+  String _connNote = '';
   bool _registerMode = false;
   bool _busy = false;
   String _error = '';
 
-  Future<ApiService> _api() async {
+  @override
+  void initState() {
+    super.initState();
+    _loadBackendUrl();
+  }
+
+  Future<void> _loadBackendUrl() async {
     String? saved;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       saved = prefs.getString(ApiService.backendUrlKey);
     } catch (_) {}
-    return ApiService(baseUrl: saved);
+    if (!mounted) return;
+    setState(() => _backendUrl.text = saved ?? ApiService().baseUrl);
+  }
+
+  Future<ApiService> _api() async {
+    final String url = _backendUrl.text.trim().replaceAll(RegExp(r'/$'), '');
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if (url.isNotEmpty) await prefs.setString(ApiService.backendUrlKey, url);
+    } catch (_) {}
+    return ApiService(baseUrl: url.isEmpty ? null : url);
+  }
+
+  Future<void> _testConnection() async {
+    setState(() => _connNote = 'Backend check ho raha hai...');
+    final ApiService api = await _api();
+    final bool ok = await api.healthCheck();
+    if (!mounted) return;
+    setState(() => _connNote = ok
+        ? 'Backend mil gaya: ${api.baseUrl}'
+        : 'Backend nahi mila: ${api.baseUrl} — IP/port aur internet check karo.');
   }
 
   Future<void> _submit() async {
@@ -76,6 +104,25 @@ class _LoginScreenState extends State<LoginScreen> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 24),
+              TextField(
+                controller: _backendUrl,
+                decoration: const InputDecoration(
+                  labelText: 'Backend URL (live IP:1123)',
+                  hintText: 'http://103.177.241.50:1123',
+                  border: OutlineInputBorder(),
+                ),
+                autocorrect: false,
+                keyboardType: TextInputType.url,
+              ),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: _busy ? null : _testConnection,
+                icon: const Icon(Icons.wifi_tethering),
+                label: const Text('Backend connection test karo'),
+              ),
+              if (_connNote.isNotEmpty)
+                Text(_connNote, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
               TextField(
                 controller: _username,
                 decoration: const InputDecoration(

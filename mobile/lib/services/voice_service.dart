@@ -68,7 +68,7 @@ class VoiceStatus {
 
 class VoiceService {
   VoiceService({String? baseUrl})
-      : baseUrl = (baseUrl ?? const String.fromEnvironment('BACKEND_URL', defaultValue: 'http://10.0.2.2:8000'))
+      : baseUrl = (baseUrl ?? const String.fromEnvironment('BACKEND_URL', defaultValue: 'http://103.177.241.50:1123'))
             .replaceAll(RegExp(r'/$'), '');
 
   final String baseUrl;

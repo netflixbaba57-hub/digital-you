@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     max_request_bytes: int = 110 * 1024 * 1024
     storage_dir: str = "./storage"
     host: str = "0.0.0.0"
-    port: int = 8000
+    port: int = 1123
 
 
 settings = Settings()
