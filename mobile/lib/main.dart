@@ -4,10 +4,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/conversation_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/integrations_screen.dart';
+import 'screens/login_screen.dart';
 import 'screens/memory_screen.dart';
 import 'screens/responder_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/video_screen.dart';
+import 'services/api_service.dart';
 import 'services/auth_service.dart';
 
 void main() {
@@ -29,6 +31,7 @@ class DigitalYouApp extends StatefulWidget {
 class _DigitalYouAppState extends State<DigitalYouApp> {
   bool _checking = true;
   bool _locked = false;
+  bool _loggedIn = false;
   String _lockNote = '';
 
   @override
@@ -46,9 +49,11 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
       // No stored preference readable (e.g. widget test) — start unlocked.
       lockOn = false;
     }
+    await ApiService.loadAuth();
     if (!mounted) return;
     setState(() {
       _locked = lockOn;
+      _loggedIn = ApiService.authToken != null;
       _checking = false;
     });
     if (lockOn) await _unlock();
@@ -77,7 +82,9 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : _locked
               ? LockScreen(note: _lockNote, onUnlock: _unlock, onSkip: () => setState(() => _locked = false))
-              : const MainShell(),
+              : !_loggedIn
+                  ? LoginScreen(onLoggedIn: () => setState(() => _loggedIn = true))
+                  : const MainShell(),
     );
   }
 }

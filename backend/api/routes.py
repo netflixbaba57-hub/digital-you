@@ -86,7 +86,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import Request, APIRouter, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -283,6 +283,51 @@ def models() -> dict:
 class ImageRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
     kind: str | None = None  # "flowchart", "image", or auto-detect
+
+
+
+class AuthRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=6, max_length=128)
+    display_name: str = ""
+
+
+@router.post("/auth/register")
+def auth_register(req: AuthRequest) -> dict:
+    """Separate account per user; data is scoped to the login."""
+    from services.auth_users import register
+    try:
+        return register(req.username, req.password, req.display_name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/auth/login")
+def auth_login(req: AuthRequest) -> dict:
+    from services.auth_users import login
+    result = login(req.username, req.password)
+    if result is None:
+        raise HTTPException(status_code=401, detail="username ya password ghalat hai")
+    return result
+
+
+@router.get("/auth/me")
+def auth_me(request: Request) -> dict:
+    from services.auth_users import user_for_token
+    header = request.headers.get("authorization", "")
+    token = header[7:] if header.lower().startswith("bearer ") else ""
+    user = user_for_token(token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="login required")
+    return {"user": user}
+
+
+@router.post("/auth/logout")
+def auth_logout(request: Request) -> dict:
+    from services.auth_users import logout
+    header = request.headers.get("authorization", "")
+    token = header[7:] if header.lower().startswith("bearer ") else ""
+    return {"ok": logout(token)}
 
 
 @router.post("/images/generate")

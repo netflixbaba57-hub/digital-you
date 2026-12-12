@@ -26,6 +26,7 @@ import re
 from collections import Counter
 
 from database.db import get_connection, init_db
+from services.auth_users import current_user_id
 from services.security import decrypt_text, encrypt_text
 
 # --- Style signals ----------------------------------------------------------
@@ -219,8 +220,8 @@ def add_sample(text: str) -> dict:
     init_db()
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO personality_samples (content) VALUES (?)",
-            (encrypt_text(clean),),
+            "INSERT INTO personality_samples (content, user_id) VALUES (?, ?)",
+            (encrypt_text(clean), current_user_id.get()),
         )
         conn.commit()
         sample_id = cur.lastrowid
@@ -232,7 +233,7 @@ def list_samples(limit: int = 100) -> list[dict]:
     init_db()
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM personality_samples ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT * FROM personality_samples WHERE user_id = ? ORDER BY id DESC LIMIT ?", (current_user_id.get(), limit)
         ).fetchall()
     out = []
     for r in rows:
@@ -247,7 +248,7 @@ def get_profile() -> dict:
     init_db()
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT content FROM personality_samples ORDER BY id ASC"
+            "SELECT content FROM personality_samples WHERE user_id = ? ORDER BY id ASC", (current_user_id.get(),)
         ).fetchall()
     return analyse_samples([decrypt_text(r["content"]) for r in rows])
 
@@ -258,7 +259,7 @@ def reset_profile(confirm: bool) -> dict:
         raise ValueError("reset requires confirm=true")
     init_db()
     with get_connection() as conn:
-        conn.execute("DELETE FROM personality_samples")
+        conn.execute("DELETE FROM personality_samples WHERE user_id = ?", (current_user_id.get(),))
         conn.commit()
     return get_profile()
 

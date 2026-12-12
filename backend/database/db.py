@@ -176,4 +176,30 @@ def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        # Multi-user login: separate accounts, session tokens (hash only),
+        # and a user_id on every personal-data table so one login can
+        # never see another user's data. user_id=0 = legacy/shared corpus.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                display_name TEXT NOT NULL DEFAULT '',
+                password_hash TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        for table in ("memories", "personality_samples", "videos",
+                      "documents", "task_runs", "scheduled_reminders"):
+            tcols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            if "user_id" not in tcols:
+                conn.execute(
+                    f"ALTER TABLE {table} ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0"
+                )
         conn.commit()

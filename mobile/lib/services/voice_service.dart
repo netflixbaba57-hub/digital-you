@@ -7,6 +7,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
+import 'api_service.dart';
+
 /// Voice control — Phase 3.
 ///
 /// Flow: record on the phone (mic permission) → upload the audio to the
@@ -82,7 +84,7 @@ class VoiceService {
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
 
   Future<VoiceStatus> getStatus() async {
-    final http.Response r = await http.get(_uri('/api/voice/status')).timeout(const Duration(seconds: 5));
+    final http.Response r = await http.get(_uri('/api/voice/status'), headers: <String, String>{if (ApiService.authToken != null) 'Authorization': 'Bearer ${ApiService.authToken}'}).timeout(const Duration(seconds: 5));
     if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
     return VoiceStatus.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
@@ -121,6 +123,9 @@ class VoiceService {
     try {
       final http.MultipartRequest req = http.MultipartRequest('POST', _uri('/api/voice/transcribe'))
         ..files.add(await http.MultipartFile.fromPath('audio', path));
+      if (ApiService.authToken != null) {
+        req.headers['Authorization'] = 'Bearer ${ApiService.authToken}';
+      }
       final http.StreamedResponse streamed = await req.send().timeout(const Duration(seconds: 120));
       final http.Response r = await http.Response.fromStream(streamed);
       if (r.statusCode == 503) {
@@ -148,7 +153,7 @@ class VoiceService {
     final http.Response r = await http
         .post(
           _uri('/api/voice/speak'),
-          headers: <String, String>{'Content-Type': 'application/json'},
+          headers: <String, String>{'Content-Type': 'application/json', if (ApiService.authToken != null) 'Authorization': 'Bearer ${ApiService.authToken}'},
           body: jsonEncode(<String, String>{'text': text}),
         )
         .timeout(const Duration(seconds: 60));

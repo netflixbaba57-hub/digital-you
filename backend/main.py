@@ -53,6 +53,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from api.routes import router
 from core.config import settings
 from database.db import init_db
+from services.auth_users import current_user_id, user_for_token
 from services.security import rate_limiter
 
 APP_VERSION = "1.1.0"
@@ -98,7 +99,22 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                     status_code=429,
                     content={"detail": "rate limit exceeded — slow down and try again in a minute"},
                 )
-        response = await call_next(request)
+        # Multi-user auth: resolve Bearer token -> current user for this
+        # request; data services scope queries to that user. Invalid token
+        # is always 401. With AUTH_REQUIRED, data endpoints need a login.
+        public = path in ("/health", "/docs", "/openapi.json") or path.startswith("/api/auth/")
+        auth_header = request.headers.get("authorization", "")
+        token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+        user = user_for_token(token) if token else None
+        if token and user is None:
+            return JSONResponse(status_code=401, content={"detail": "session khatam ho gaya, dobara login karo"})
+        if settings.auth_required and path.startswith("/api/") and not public and user is None:
+            return JSONResponse(status_code=401, content={"detail": "login required"})
+        reset = current_user_id.set(user["id"] if user else 0)
+        try:
+            response = await call_next(request)
+        finally:
+            current_user_id.reset(reset)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"

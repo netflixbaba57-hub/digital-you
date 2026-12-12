@@ -8,6 +8,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # Multi-user login. When true, every /api/* data endpoint needs a
+    # Bearer session token (register/login stay open). Set AUTH_REQUIRED=true
+    # on the deployed backend; tests/local default keeps legacy access.
+    auth_required: bool = False
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
     brain_max_history: int = 10

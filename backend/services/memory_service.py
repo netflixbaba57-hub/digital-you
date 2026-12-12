@@ -30,6 +30,14 @@ import re
 from collections import Counter
 
 from core.config import settings
+from services.auth_users import current_user_id
+
+
+def _visible() -> tuple[str, tuple]:
+    uid = current_user_id.get()
+    if uid == 0:
+        return "1=1", ()
+    return "(user_id = ? OR (user_id = 0 AND source LIKE 'corpus:%'))", (uid,)
 from database.db import get_connection, init_db
 
 CATEGORIES = ("personal", "conversational", "preferences", "educational", "instructions", "decisions")
@@ -149,7 +157,7 @@ def add_memory(category: str, content: str, source: str | None = None) -> dict:
     vec = embed(content)
     with get_connection() as conn:
         # Duplicate check: most similar existing memory, any category.
-        rows = conn.execute("SELECT * FROM memories").fetchall()
+        rows = conn.execute("SELECT * FROM memories WHERE user_id = ?", (current_user_id.get(),)).fetchall()
         best: tuple[float, object] | None = None
         for row in rows:
             other = _backfill_embedding(conn, row)
@@ -170,8 +178,8 @@ def add_memory(category: str, content: str, source: str | None = None) -> dict:
             merged["similarity"] = round(best[0], 3)
             return merged
         cur = conn.execute(
-            "INSERT INTO memories (category, content, source, embedding) VALUES (?, ?, ?, ?)",
-            (category, content, source, json.dumps([round(v, 6) for v in vec])),
+            "INSERT INTO memories (category, content, source, embedding, user_id) VALUES (?, ?, ?, ?, ?)",
+            (category, content, source, json.dumps([round(v, 6) for v in vec]), current_user_id.get()),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM memories WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -191,13 +199,14 @@ def list_memories(category: str | None = None, limit: int = 100, q: str | None =
     if q and q.strip():
         return search_memories(q, category=category, limit=limit)
     with get_connection() as conn:
+        vis, vp = _visible()
         if category:
             rows = conn.execute(
-                "SELECT * FROM memories WHERE category = ? ORDER BY id DESC LIMIT ?",
-                (category, limit),
+                f"SELECT * FROM memories WHERE category = ? AND {vis} ORDER BY id DESC LIMIT ?",
+                (category, *vp, limit),
             ).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM memories ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            rows = conn.execute(f"SELECT * FROM memories WHERE {vis} ORDER BY id DESC LIMIT ?", (*vp, limit)).fetchall()
     return [_row_to_dict(r) for r in rows]
 
 
@@ -210,12 +219,13 @@ def search_memories(query: str, category: str | None = None, limit: int = 10) ->
     threshold = settings.memory_search_threshold
     scored: list[tuple[float, dict]] = []
     with get_connection() as conn:
+        vis, vp = _visible()
         if category:
             rows = conn.execute(
-                "SELECT * FROM memories WHERE category = ?", (category,)
+                f"SELECT * FROM memories WHERE category = ? AND {vis}", (category, *vp)
             ).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM memories").fetchall()
+            rows = conn.execute(f"SELECT * FROM memories WHERE {vis}", vp).fetchall()
         for row in rows:
             vec = _backfill_embedding(conn, row)
             score = cosine(qvec, vec)
@@ -231,7 +241,8 @@ def search_memories(query: str, category: str | None = None, limit: int = 10) ->
 def get_memory(memory_id: int) -> dict | None:
     init_db()
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+        vis, vp = _visible()
+        row = conn.execute(f"SELECT * FROM memories WHERE id = ? AND {vis}", (memory_id, *vp)).fetchone()
     return _row_to_dict(row) if row else None
 
 
@@ -252,7 +263,7 @@ def update_memory(
     if content is not None and not content.strip():
         raise ValueError("content must not be empty")
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+        row = conn.execute("SELECT * FROM memories WHERE id = ? AND user_id = ?", (memory_id, current_user_id.get())).fetchone()
         if row is None:
             return None
         new_content = content.strip() if content is not None else row["content"]
@@ -279,7 +290,7 @@ def update_memory(
 def delete_memory(memory_id: int) -> bool:
     init_db()
     with get_connection() as conn:
-        cur = conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+        cur = conn.execute("DELETE FROM memories WHERE id = ? AND user_id = ?", (memory_id, current_user_id.get()))
         conn.commit()
         return cur.rowcount > 0
 
@@ -288,8 +299,9 @@ def list_categories() -> list[dict]:
     """All six categories with their memory counts (zero included)."""
     init_db()
     with get_connection() as conn:
+        vis, vp = _visible()
         rows = conn.execute(
-            "SELECT category, COUNT(*) AS n FROM memories GROUP BY category"
+            f"SELECT category, COUNT(*) AS n FROM memories WHERE {vis} GROUP BY category", vp
         ).fetchall()
     counts = {r["category"]: r["n"] for r in rows}
     return [{"category": c, "count": counts.get(c, 0)} for c in CATEGORIES]

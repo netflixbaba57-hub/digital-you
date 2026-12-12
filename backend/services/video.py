@@ -36,6 +36,7 @@ from pathlib import Path
 
 from core.config import settings
 from database.db import get_connection, init_db
+from services.auth_users import current_user_id
 from services.memory_service import (
     add_memory,
     delete_memory,
@@ -97,9 +98,9 @@ def create_video_record(title: str, filename: str, original_filename: str | None
     init_db()
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO videos (title, filename, original_filename, status) "
-            "VALUES (?, ?, ?, ?)",
-            (title, filename, original_filename, STATUS_PROCESSING),
+            "INSERT INTO videos (title, filename, original_filename, status, user_id) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (title, filename, original_filename, STATUS_PROCESSING, current_user_id.get()),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM videos WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -109,7 +110,7 @@ def create_video_record(title: str, filename: str, original_filename: str | None
 def get_video(video_id: int) -> dict | None:
     init_db()
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM videos WHERE id = ?", (video_id,)).fetchone()
+        row = conn.execute("SELECT * FROM videos WHERE id = ? AND user_id = ?", (video_id, current_user_id.get())).fetchone()
     return _row_to_dict(row, detail=True) if row else None
 
 
@@ -117,7 +118,7 @@ def list_videos(limit: int = 100) -> list[dict]:
     init_db()
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM videos ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT * FROM videos WHERE user_id = ? ORDER BY id DESC LIMIT ?", (current_user_id.get(), limit)
         ).fetchall()
     return [_row_to_dict(r) for r in rows]
 
@@ -137,7 +138,7 @@ def delete_video(video_id: int) -> bool:
         if mem and mem.get("source") == f"video: {record['title']}":
             delete_memory(memory_id)
     with get_connection() as conn:
-        cur = conn.execute("DELETE FROM videos WHERE id = ?", (video_id,))
+        cur = conn.execute("DELETE FROM videos WHERE id = ? AND user_id = ?", (video_id, current_user_id.get()))
         conn.commit()
         return cur.rowcount > 0
 

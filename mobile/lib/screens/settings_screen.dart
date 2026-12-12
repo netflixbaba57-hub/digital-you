@@ -349,6 +349,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: const Text('Erase all my data…', style: TextStyle(color: Colors.red)),
           ),
           const Divider(height: 32),
+          ListTile(
+            leading: const Icon(Icons.logout),
+            title: Text('Logout (${ApiService.authUsername ?? 'user'})'),
+            subtitle: const Text('Doosra user apne login se aayega, tumhara data use nahi dikhega.'),
+            onTap: () async {
+              final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+              await ApiService(baseUrl: _urlController.text.trim().isEmpty ? null : _urlController.text.trim()).logout();
+              messenger.showSnackBar(
+                const SnackBar(content: Text('Logout ho gaya. App dobara kholo to login aayega.')),
+              );
+            },
+          ),
           const ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('About'),

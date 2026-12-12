@@ -54,6 +54,7 @@ from datetime import datetime, timedelta
 
 from core.config import settings
 from database.db import get_connection, init_db
+from services.auth_users import current_user_id
 from services.memory_service import list_memories, search_memories, tokenize
 from services.personality import ROMAN_URDU_WORDS
 
@@ -467,9 +468,9 @@ def run_task(instruction: str, history: list[dict] | None = None) -> dict:
     status = "done" if any(r.get("status") == "done" for r in results) else "partial"
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO task_runs (instruction, language, plan, final_answer, status)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (instruction, language, json.dumps(results), final, status),
+            "INSERT INTO task_runs (instruction, language, plan, final_answer, status, user_id)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (instruction, language, json.dumps(results), final, status, current_user_id.get()),
         )
         conn.commit()
         run_id = cur.lastrowid
@@ -490,7 +491,7 @@ def list_task_runs(limit: int = 50) -> list[dict]:
     init_db()
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM task_runs ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT * FROM task_runs WHERE user_id = ? ORDER BY id DESC LIMIT ?", (current_user_id.get(), limit)
         ).fetchall()
     return [_run_to_dict(r) for r in rows]
 
@@ -527,9 +528,9 @@ def schedule_reminder(text: str, remind_at: str, priority: str | None = None) ->
     priority = priority or _priority_for_reminder(clean, when)
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO scheduled_reminders (text, remind_at, priority, status)"
-            " VALUES (?, ?, ?, 'pending')",
-            (clean, when.isoformat(), priority),
+            "INSERT INTO scheduled_reminders (text, remind_at, priority, status, user_id)"
+            " VALUES (?, ?, ?, 'pending', ?)",
+            (clean, when.isoformat(), priority, current_user_id.get()),
         )
         conn.commit()
         row = conn.execute(
@@ -549,13 +550,13 @@ def list_reminders(status: str | None = None, limit: int = 100) -> list[dict]:
     with get_connection() as conn:
         if status:
             rows = conn.execute(
-                "SELECT * FROM scheduled_reminders WHERE status = ? ORDER BY remind_at ASC LIMIT ?",
-                (status, limit),
+                "SELECT * FROM scheduled_reminders WHERE status = ? AND user_id = ? ORDER BY remind_at ASC LIMIT ?",
+                (status, current_user_id.get(), limit),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM scheduled_reminders ORDER BY remind_at ASC LIMIT ?",
-                (limit,),
+                "SELECT * FROM scheduled_reminders WHERE user_id = ? ORDER BY remind_at ASC LIMIT ?",
+                (current_user_id.get(), limit),
             ).fetchall()
     return [dict(r) for r in rows]
 
@@ -570,8 +571,8 @@ def add_document(title: str, filename: str, content: str) -> dict:
     content = content or ""
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO documents (title, filename, content) VALUES (?, ?, ?)",
-            (title, filename, content),
+            "INSERT INTO documents (title, filename, content, user_id) VALUES (?, ?, ?, ?)",
+            (title, filename, content, current_user_id.get()),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM documents WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -583,7 +584,7 @@ def add_document(title: str, filename: str, content: str) -> dict:
 def get_document(doc_id: int) -> dict | None:
     init_db()
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        row = conn.execute("SELECT * FROM documents WHERE id = ? AND user_id = ?", (doc_id, current_user_id.get())).fetchone()
     if row is None:
         return None
     d = dict(row)
@@ -595,7 +596,7 @@ def list_documents(limit: int = 100) -> list[dict]:
     init_db()
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM documents ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT * FROM documents WHERE user_id = ? ORDER BY id DESC LIMIT ?", (current_user_id.get(), limit)
         ).fetchall()
     out = []
     for r in rows:
