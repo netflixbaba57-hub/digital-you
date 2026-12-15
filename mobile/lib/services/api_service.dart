@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/memory_item.dart';
+import 'server_manager.dart';
 
 /// Talks to the local FastAPI backend over the LAN. No cloud, no API key.
 ///
@@ -379,28 +382,120 @@ class ApiService {
   static String? authToken;
   static String? authUsername;
 
+  static String _tokenKeyFor(String url) => 'auth_token::$url';
+  static String _usernameKeyFor(String url) => 'auth_username::$url';
+
+  /// Friendly Roman Urdu message for any failure — the app must never
+  /// show a raw exception or crash on a bad URL / offline server.
+  static String friendlyError(Object e) {
+    if (e is TimeoutException) {
+      return 'Server ne waqt par jawab nahi diya. Server on hai? Dobara try karo.';
+    }
+    if (e is SocketException || e is http.ClientException) {
+      return 'Server se rabta nahi hua. IP/port, Wi-Fi ya mobile data check karo.';
+    }
+    if (e is FormatException) {
+      return 'Server ka jawab samajh nahi aaya. Sahi Digital You server select karo.';
+    }
+    return e.toString().replaceFirst('Exception: ', '');
+  }
+
+  static String friendlyHttpError(http.Response r) {
+    String detail = '';
+    try {
+      final dynamic decoded = jsonDecode(r.body);
+      if (decoded is Map && decoded['detail'] != null) {
+        detail = decoded['detail'].toString();
+      }
+    } catch (_) {}
+    if (r.statusCode == 401 || r.statusCode == 403) {
+      return 'Login expire ho gaya hai — dobara login karo.';
+    }
+    if (r.statusCode == 404) return 'Ye cheez server par nahi mili (404).';
+    if (r.statusCode >= 500) {
+      return detail.isEmpty
+          ? 'Server error (${r.statusCode}) — thodi dair baad try karo.'
+          : 'Server error: $detail';
+    }
+    return detail.isEmpty ? 'Request fail ho gayi (${r.statusCode}).' : detail;
+  }
+
+  /// Loads the session token saved for the SELECTED server only —
+  /// a token from one server is never sent to another.
   static Future<void> loadAuth() async {
     try {
+      await ServerManager.load();
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      authToken = prefs.getString(authTokenKey);
-      authUsername = prefs.getString(authUsernameKey);
+      final String url = ServerManager.selected.url;
+      authToken = prefs.getString(_tokenKeyFor(url));
+      authUsername = prefs.getString(_usernameKeyFor(url));
+      if (authToken == null) {
+        // Migrate the old single-server token if it belonged here.
+        final String legacyUrl =
+            ServerManager.normalizeUrl(prefs.getString(backendUrlKey) ?? '');
+        final String? legacyToken = prefs.getString(authTokenKey);
+        if (legacyToken != null && (legacyUrl.isEmpty || legacyUrl == url)) {
+          authToken = legacyToken;
+          authUsername = prefs.getString(authUsernameKey);
+          await prefs.setString(_tokenKeyFor(url), legacyToken);
+          if (authUsername != null) {
+            await prefs.setString(_usernameKeyFor(url), authUsername!);
+          }
+        }
+      }
     } catch (_) {}
   }
 
-  static Future<void> saveAuth(String token, String username) async {
+  static Future<void> saveAuth(String token, String username,
+      {String? serverUrl}) async {
     authToken = token;
     authUsername = username;
+    final String url = ServerManager.normalizeUrl(serverUrl ?? ServerManager.selected.url);
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setString(authTokenKey, token);
-    await prefs.setString(authUsernameKey, username);
+    await prefs.setString(_tokenKeyFor(url), token);
+    await prefs.setString(_usernameKeyFor(url), username);
   }
 
-  static Future<void> clearAuth() async {
+  static Future<void> clearAuth({String? serverUrl}) async {
     authToken = null;
     authUsername = null;
+    final String url = ServerManager.normalizeUrl(serverUrl ?? ServerManager.selected.url);
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_tokenKeyFor(url));
+    await prefs.remove(_usernameKeyFor(url));
     await prefs.remove(authTokenKey);
     await prefs.remove(authUsernameKey);
+  }
+
+  /// Startup session check: true only if the selected server accepts
+  /// the saved token. Expired/invalid token -> cleared, login page.
+  /// Server unreachable -> keep the session (offline), Tools screen
+  /// shows the connection problem instead of trapping the user.
+  Future<bool> validateSession() async {
+    if (authToken == null) return false;
+    try {
+      final http.Response r = await http
+          .get(_uri('/api/auth/me'), headers: _authHeaders)
+          .timeout(const Duration(seconds: 8));
+      if (r.statusCode == 200) {
+        try {
+          final Map<String, dynamic> json =
+              jsonDecode(r.body) as Map<String, dynamic>;
+          final Map<String, dynamic>? user = json['user'] as Map<String, dynamic>?;
+          if (user != null && user['username'] is String) {
+            authUsername = user['username'] as String;
+          }
+        } catch (_) {}
+        return true;
+      }
+      if (r.statusCode == 401 || r.statusCode == 403) {
+        await clearAuth(serverUrl: baseUrl);
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return true;
+    }
   }
 
   Map<String, String> get _headers => <String, String>{
@@ -433,13 +528,13 @@ class ApiService {
       final Map<String, dynamic> json =
           jsonDecode(r.body) as Map<String, dynamic>;
       if (r.statusCode != 200) {
-        return (json['detail'] as String?) ?? 'Login nahi hua (${r.statusCode})';
+        return friendlyHttpError(r);
       }
       final Map<String, dynamic> user = json['user'] as Map<String, dynamic>;
-      await saveAuth(json['token'] as String, user['username'] as String);
+      await saveAuth(json['token'] as String, user['username'] as String, serverUrl: baseUrl);
       return null;
     } catch (e) {
-      return 'Backend se rabta nahi hua. Backend URL aur Wi-Fi check karo.';
+      return friendlyError(e);
     }
   }
 
@@ -448,7 +543,7 @@ class ApiService {
       await http.post(_uri('/api/auth/logout'), headers: _authHeaders)
           .timeout(const Duration(seconds: 10));
     } catch (_) {}
-    await clearAuth();
+    await clearAuth(serverUrl: baseUrl);
   }
 
   static const String defaultBaseUrl = 'http://103.177.241.50:1123';
@@ -456,8 +551,19 @@ class ApiService {
   final String baseUrl;
 
   ApiService({String? baseUrl})
-      : baseUrl = (baseUrl ?? const String.fromEnvironment('BACKEND_URL', defaultValue: defaultBaseUrl))
-            .replaceAll(RegExp(r'/$'), '');
+      : baseUrl = _resolveBaseUrl(baseUrl);
+
+  static String _resolveBaseUrl(String? given) {
+    final String clean = ServerManager.normalizeUrl(given ?? '');
+    if (clean.isNotEmpty) return clean;
+    // Selected saved server wins over the build-time URL, so a fresh
+    // APK always starts on the live IP preset / user's choice.
+    final String? selected = ServerManager.selectedUrl;
+    if (selected != null && selected.isNotEmpty) return selected;
+    final String env = ServerManager.normalizeUrl(
+        const String.fromEnvironment('BACKEND_URL', defaultValue: defaultBaseUrl));
+    return env.isEmpty ? defaultBaseUrl : env;
+  }
 
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
 
@@ -467,6 +573,44 @@ class ApiService {
       return r.statusCode == 200;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Raw JSON GET for the Tools screen; returns null instead of
+  /// throwing so one dead check never hides the others.
+  Future<Map<String, dynamic>?> getJsonOrNull(String path) async {
+    try {
+      final http.Response r = await http
+          .get(_uri(path), headers: _authHeaders)
+          .timeout(const Duration(seconds: 8));
+      if (r.statusCode != 200) return null;
+      final dynamic decoded = jsonDecode(r.body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Timed health check for one server URL (Tools / server list).
+  static Future<({bool ok, int millis, String note})> testServer(String url) async {
+    final Stopwatch sw = Stopwatch()..start();
+    try {
+      final ApiService api = ApiService(baseUrl: url);
+      final http.Response r = await http
+          .get(api._uri('/health'))
+          .timeout(const Duration(seconds: 6));
+      sw.stop();
+      if (r.statusCode == 200) {
+        String version = '';
+        try {
+          version = (jsonDecode(r.body) as Map<String, dynamic>)['version'] as String? ?? '';
+        } catch (_) {}
+        return (ok: true, millis: sw.elapsedMilliseconds, note: version.isEmpty ? 'ok' : 'v$version');
+      }
+      return (ok: false, millis: sw.elapsedMilliseconds, note: 'HTTP ${r.statusCode}');
+    } catch (e) {
+      sw.stop();
+      return (ok: false, millis: sw.elapsedMilliseconds, note: friendlyError(e));
     }
   }
 
@@ -480,8 +624,8 @@ class ApiService {
             if (history != null) 'history': history,
           }),
         )
-        .timeout(const Duration(seconds: 60));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+        .timeout(const Duration(seconds: 180));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ChatReply.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
@@ -495,14 +639,14 @@ class ApiService {
     if (query != null && query.trim().isNotEmpty) params['q'] = query.trim();
     final Uri uri = _uri('/api/memory').replace(queryParameters: params.isEmpty ? null : params);
     final http.Response r = await http.get(uri, headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['memories'] as List<dynamic>;
     return items.map((dynamic e) => MemoryItem.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<List<Map<String, dynamic>>> getMemoryCategories() async {
     final http.Response r = await http.get(_uri('/api/memory/categories'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ((jsonDecode(r.body) as Map<String, dynamic>)['categories'] as List<dynamic>)
         .map((dynamic e) => e as Map<String, dynamic>)
         .toList();
@@ -520,7 +664,7 @@ class ApiService {
           }),
         )
         .timeout(const Duration(seconds: 10));
-    if (r.statusCode != 201 && r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 201 && r.statusCode != 200) throw Exception(friendlyHttpError(r));
   }
 
   Future<void> updateMemory(int id, {String? content, String? category, String? source}) async {
@@ -535,12 +679,12 @@ class ApiService {
           }),
         )
         .timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
   }
 
   Future<void> deleteMemory(int id) async {
     final http.Response r = await http.delete(_uri('/api/memory/$id'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
   }
 
   // --- Video learning (Phase 6) ---------------------------------------------
@@ -551,14 +695,14 @@ class ApiService {
 
   Future<List<VideoItem>> listVideos() async {
     final http.Response r = await http.get(_uri('/api/videos'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['videos'] as List<dynamic>;
     return items.map((dynamic e) => VideoItem.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<VideoItem> getVideo(int id) async {
     final http.Response r = await http.get(_uri('/api/videos/$id'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return VideoItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
@@ -569,13 +713,13 @@ class ApiService {
     request.files.add(await http.MultipartFile.fromPath('video', filePath));
     final http.StreamedResponse streamed = await request.send().timeout(const Duration(minutes: 10));
     final http.Response r = await http.Response.fromStream(streamed);
-    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}: ${r.body}');
+    if (r.statusCode != 201) throw Exception(friendlyHttpError(r));
     return VideoItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<void> deleteVideo(int id) async {
     final http.Response r = await http.delete(_uri('/api/videos/$id'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
   }
 
   Future<String> askVideo(int id, String question) async {
@@ -586,7 +730,7 @@ class ApiService {
           body: jsonEncode(<String, String>{'question': question}),
         )
         .timeout(const Duration(seconds: 120));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return (jsonDecode(r.body) as Map<String, dynamic>)['reply'] as String? ?? '';
   }
 
@@ -596,7 +740,7 @@ class ApiService {
 
   Future<PersonalityProfile> getPersonalityProfile() async {
     final http.Response r = await http.get(_uri('/api/personality/profile'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return PersonalityProfile.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
@@ -608,7 +752,7 @@ class ApiService {
           body: jsonEncode(<String, String>{'text': text}),
         )
         .timeout(const Duration(seconds: 10));
-    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 201) throw Exception(friendlyHttpError(r));
     return PersonalityProfile.fromJson((jsonDecode(r.body) as Map<String, dynamic>)['profile'] as Map<String, dynamic>);
   }
 
@@ -620,14 +764,14 @@ class ApiService {
           body: jsonEncode(<String, bool>{'confirm': true}),
         )
         .timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
   }
 
   Future<String> styleTest(String prompt) async {
     final http.Response r = await http
-        .get(_uri('/api/personality/style-test?prompt=${Uri.encodeComponent(prompt)}'))
+        .get(_uri('/api/personality/style-test?prompt=${Uri.encodeComponent(prompt)}'), headers: _authHeaders)
         .timeout(const Duration(seconds: 60));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return (jsonDecode(r.body) as Map<String, dynamic>)['reply'] as String? ?? '';
   }
 
@@ -638,14 +782,14 @@ class ApiService {
 
   Future<List<IntegrationStatus>> listIntegrations() async {
     final http.Response r = await http.get(_uri('/api/integrations'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['integrations'] as List<dynamic>;
     return items.map((dynamic e) => IntegrationStatus.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<Map<String, dynamic>> testIntegration(String platform) async {
     final http.Response r = await http.post(_uri('/api/integrations/$platform/test'), headers: _authHeaders).timeout(const Duration(seconds: 15));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return jsonDecode(r.body) as Map<String, dynamic>;
   }
 
@@ -660,13 +804,13 @@ class ApiService {
           }),
         )
         .timeout(const Duration(seconds: 60));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return IntegrationDraft.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<List<IntegrationAuditEntry>> listIntegrationAudit({int limit = 50}) async {
     final http.Response r = await http.get(_uri('/api/integrations/audit?limit=$limit'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['audit'] as List<dynamic>;
     return items.map((dynamic e) => IntegrationAuditEntry.fromJson(e as Map<String, dynamic>)).toList();
   }
@@ -678,7 +822,7 @@ class ApiService {
 
   Future<ResponderSettings> getResponderSettings() async {
     final http.Response r = await http.get(_uri('/api/responder/settings'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ResponderSettings.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
@@ -694,14 +838,14 @@ class ApiService {
           }),
         )
         .timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ResponderSettings.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<List<ResponderInboxItem>> listResponderInbox({String? status}) async {
     final Uri uri = status == null ? _uri('/api/responder/inbox') : _uri('/api/responder/inbox?status=$status');
     final http.Response r = await http.get(uri, headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['inbox'] as List<dynamic>;
     return items.map((dynamic e) => ResponderInboxItem.fromJson(e as Map<String, dynamic>)).toList();
   }
@@ -720,31 +864,31 @@ class ApiService {
           }),
         )
         .timeout(const Duration(seconds: 10));
-    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 201) throw Exception(friendlyHttpError(r));
     return ResponderInboxItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<ResponderInboxItem> decideResponderInbox(int id) async {
     final http.Response r = await http.post(_uri('/api/responder/inbox/$id/decide'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ResponderInboxItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<ResponderInboxItem> approveResponderInbox(int id) async {
     final http.Response r = await http.post(_uri('/api/responder/inbox/$id/approve'), headers: _authHeaders).timeout(const Duration(seconds: 15));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ResponderInboxItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<ResponderInboxItem> rejectResponderInbox(int id) async {
     final http.Response r = await http.post(_uri('/api/responder/inbox/$id/reject'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ResponderInboxItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<List<ResponderHistoryEntry>> listResponderHistory({int limit = 50}) async {
     final http.Response r = await http.get(_uri('/api/responder/history?limit=$limit'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['history'] as List<dynamic>;
     return items.map((dynamic e) => ResponderHistoryEntry.fromJson(e as Map<String, dynamic>)).toList();
   }
@@ -766,13 +910,13 @@ class ApiService {
           }),
         )
         .timeout(const Duration(seconds: 120));
-    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 201) throw Exception(friendlyHttpError(r));
     return TaskRun.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<List<TaskRun>> listTaskHistory({int limit = 20}) async {
     final http.Response r = await http.get(_uri('/api/tasks/history?limit=$limit'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['tasks'] as List<dynamic>;
     return items.map((dynamic e) => TaskRun.fromJson(e as Map<String, dynamic>)).toList();
   }
@@ -789,13 +933,13 @@ class ApiService {
           }),
         )
         .timeout(const Duration(seconds: 10));
-    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 201) throw Exception(friendlyHttpError(r));
     return jsonDecode(r.body) as Map<String, dynamic>;
   }
 
   Future<List<NotificationItem>> listNotifications({int limit = 20}) async {
     final http.Response r = await http.get(_uri('/api/notifications?limit=$limit'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['notifications'] as List<dynamic>;
     return items.map((dynamic e) => NotificationItem.fromJson(e as Map<String, dynamic>)).toList();
   }
@@ -807,7 +951,7 @@ class ApiService {
     request.files.add(await http.MultipartFile.fromPath('document', filePath));
     final http.StreamedResponse streamed = await request.send().timeout(const Duration(minutes: 2));
     final http.Response r = await http.Response.fromStream(streamed);
-    if (r.statusCode != 201) throw Exception('Backend error ${r.statusCode}: ${r.body}');
+    if (r.statusCode != 201) throw Exception(friendlyHttpError(r));
     return jsonDecode(r.body) as Map<String, dynamic>;
   }
 
@@ -819,7 +963,7 @@ class ApiService {
           body: jsonEncode(<String, String>{'question': question}),
         )
         .timeout(const Duration(seconds: 60));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return (jsonDecode(r.body) as Map<String, dynamic>)['reply'] as String? ?? '';
   }
 
@@ -830,13 +974,13 @@ class ApiService {
 
   Future<SecurityStatus> getSecurityStatus() async {
     final http.Response r = await http.get(_uri('/api/security/status'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return SecurityStatus.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<List<Map<String, dynamic>>> getSecurityAudit({int limit = 50}) async {
     final http.Response r = await http.get(_uri('/api/security/audit?limit=$limit'), headers: _authHeaders).timeout(const Duration(seconds: 10));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ((jsonDecode(r.body) as Map<String, dynamic>)['audit'] as List<dynamic>)
         .map((dynamic e) => e as Map<String, dynamic>)
         .toList();
@@ -846,7 +990,7 @@ class ApiService {
   /// (Settings uses path_provider's documents directory).
   Future<Map<String, dynamic>> exportBackup() async {
     final http.Response r = await http.post(_uri('/api/backup/export'), headers: _authHeaders).timeout(const Duration(seconds: 60));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return jsonDecode(r.body) as Map<String, dynamic>;
   }
 
@@ -858,7 +1002,7 @@ class ApiService {
           body: jsonEncode(<String, dynamic>{'backup': backup, 'confirm': confirm}),
         )
         .timeout(const Duration(seconds: 60));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}: ${r.body}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return jsonDecode(r.body) as Map<String, dynamic>;
   }
 
@@ -870,7 +1014,7 @@ class ApiService {
           body: jsonEncode(<String, bool>{'confirm': confirm}),
         )
         .timeout(const Duration(seconds: 30));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}: ${r.body}');
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return jsonDecode(r.body) as Map<String, dynamic>;
   }
 }

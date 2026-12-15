@@ -1,4 +1,4 @@
-# Digital You — v1.1.0 (Phases 0–11, final deployment)
+# Digital You — app v1.2.0 / backend v1.1.0 (Phases 0–11 + multi-server)
 
 **Mobile application — not a PC application.** Digital You is a Flutter
 **mobile app**; that app is the main product. The FastAPI backend only runs
@@ -9,7 +9,7 @@ or tkinter/console PC app for Digital You, and none will be built.
 Standalone, self-hosted personal AI. Free / open-source only.
 No paid AI APIs, no external API keys, no subscriptions for the core system.
 
-- **Mobile app:** Flutter (`mobile/`) — voice-first UI, dashboard, conversation, memory, integrations, settings.
+- **Mobile app:** Flutter (`mobile/`) — voice-first UI, dashboard, conversation, memory, integrations, Tools, settings. **Multi-server login:** save many backend servers (presets: live IP `http://103.177.241.50:1123`, LAN `http://192.168.9.198:1123`), add/edit/delete/select any of them on the login page or in Settings; the login page always appears on a fresh install and each server keeps its own session token.
 - **Local backend:** Python + FastAPI (`backend/`) — runs on your own Windows PC / home server.
 - **Local AI brain:** Ollama (Phase 2 — real integration: the backend talks to your
   local Ollama model, classifies intent locally, and falls back to a

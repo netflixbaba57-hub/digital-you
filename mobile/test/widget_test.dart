@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Home screen shows dashboard title and mic button', (WidgetTester tester) async {
+  testWidgets('Fresh install shows login page with server list', (WidgetTester tester) async {
     // The app reads the biometric-lock flag from SharedPreferences on
     // startup; without mock values that call never completes in a
     // widget test and the app stays on its loading spinner.
@@ -23,10 +23,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Digital You'), findsWidgets);
-    expect(find.byIcon(Icons.mic_none), findsOneWidget);
-    expect(find.text('Home'), findsOneWidget);
-    expect(find.text('Chat'), findsOneWidget);
-    expect(find.text('Memory'), findsOneWidget);
+    // No saved token on a fresh install -> login page lazmi aana chahiye,
+    // with the live-IP and LAN server presets to connect to.
+    expect(find.text('Digital You login'), findsOneWidget);
+    expect(find.text('Server select karo'), findsOneWidget);
+    expect(find.text('Live IP (internet)'), findsOneWidget);
+    expect(find.text('LAN (ghar/office Wi-Fi)'), findsOneWidget);
+    expect(find.text('Login'), findsOneWidget);
   });
 }

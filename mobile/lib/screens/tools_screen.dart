@@ -1,0 +1,178 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../services/api_service.dart';
+import '../services/server_manager.dart';
+
+/// Tools — one place to check the whole system: selected server
+/// health, brain (Ollama), voice, image/flowchart, memory/corpus
+/// count, and a connection test of every saved server.
+class ToolsScreen extends StatefulWidget {
+  const ToolsScreen({super.key});
+
+  @override
+  State<ToolsScreen> createState() => _ToolsScreenState();
+}
+
+class _ToolsScreenState extends State<ToolsScreen> {
+  bool _loading = true;
+  final List<({String title, String value, bool ok})> _rows =
+      <({String title, String value, bool ok})>[];
+  final Map<String, String> _serverNotes = <String, String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    setState(() => _loading = true);
+    await ServerManager.load();
+    final ApiService api = ApiService();
+    final Map<String, dynamic>? health = await api.getJsonOrNull('/health');
+    final Map<String, dynamic>? status = await api.getJsonOrNull('/api/status');
+    final Map<String, dynamic>? voice = await api.getJsonOrNull('/api/voice/status');
+    final Map<String, dynamic>? images = await api.getJsonOrNull('/api/images/status');
+    List<Map<String, dynamic>> categories = <Map<String, dynamic>>[];
+    try {
+      categories = await api.getMemoryCategories();
+    } catch (_) {}
+    final int memoryTotal = categories.fold<int>(
+        0, (int sum, Map<String, dynamic> c) => sum + ((c['count'] as num?)?.toInt() ?? 0));
+    final String corpus = categories
+        .where((Map<String, dynamic> c) => c['category'] == 'educational')
+        .map((Map<String, dynamic> c) => '${c['count']}')
+        .join();
+
+    final List<({String title, String value, bool ok})> rows =
+        <({String title, String value, bool ok})>[
+      (
+        title: 'Selected server',
+        value: '${ServerManager.selected.name}\n${ServerManager.selected.url}',
+        ok: health != null,
+      ),
+      (
+        title: 'Backend health',
+        value: health == null
+            ? 'Nahi mila — server on hai? IP/port check karo.'
+            : 'ok, version ${health['version'] ?? '?'}',
+        ok: health != null,
+      ),
+      (
+        title: 'Login',
+        value: ApiService.authUsername == null
+            ? 'Login nahi hai'
+            : 'Logged in: ${ApiService.authUsername}',
+        ok: ApiService.authUsername != null,
+      ),
+      (
+        title: 'Brain (Ollama)',
+        value: status == null
+            ? 'Status nahi mila'
+            : '${status['ollama_model'] ?? '?'} — '
+                '${status['ollama_reachable'] == true ? 'reachable' : 'reachable nahi'}',
+        ok: status?['ollama_reachable'] == true,
+      ),
+      (
+        title: 'Voice (Whisper + Piper)',
+        value: voice == null
+            ? 'Status nahi mila'
+            : 'Sunna (STT): ${voice['stt_available'] == true ? 'ready' : 'nahi'} • '
+                'Bolna (TTS): ${voice['tts_available'] == true ? 'ready' : 'nahi'} • '
+                'ffmpeg: ${voice['ffmpeg_available'] == true ? 'ready' : 'nahi'}',
+        ok: voice?['stt_available'] == true && voice?['tts_available'] == true,
+      ),
+      (
+        title: 'Image / flowchart',
+        value: images == null
+            ? 'Status nahi mila'
+            : images['available'] == true
+                ? 'Ready (${images['engine'] ?? 'local'}) — chat me "flowchart banao: A -> B" likho'
+                : 'Available nahi',
+        ok: images?['available'] == true,
+      ),
+      (
+        title: 'Memory / corpus',
+        value: categories.isEmpty
+            ? 'Count nahi mila (login/server check karo)'
+            : 'Total $memoryTotal memories'
+                '${corpus.isEmpty ? '' : ' • corpus (educational) $corpus'}',
+        ok: categories.isNotEmpty,
+      ),
+    ];
+    if (!mounted) return;
+    setState(() {
+      _rows
+        ..clear()
+        ..addAll(rows);
+      _loading = false;
+    });
+  }
+
+  Future<void> _testAllServers() async {
+    for (final ServerProfile profile in ServerManager.servers) {
+      if (!mounted) return;
+      setState(() => _serverNotes[profile.id] = 'Check ho raha hai...');
+      final ({bool ok, int millis, String note}) r =
+          await ApiService.testServer(profile.url);
+      if (!mounted) return;
+      setState(() => _serverNotes[profile.id] =
+          r.ok ? 'Mil gaya (${r.note}, ${r.millis}ms)' : 'Nahi mila — ${r.note}');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Tools'),
+        actions: <Widget>[
+          IconButton(
+            onPressed: _loading ? null : _refresh,
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Dobara check karo',
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: <Widget>[
+                for (final ({String title, String value, bool ok}) row in _rows)
+                  Card(
+                    child: ListTile(
+                      leading: Icon(
+                        row.ok ? Icons.check_circle : Icons.error_outline,
+                        color: row.ok ? Colors.green : Colors.red,
+                      ),
+                      title: Text(row.title),
+                      subtitle: Text(row.value),
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                const Text('Saare saved servers test karo',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: _testAllServers,
+                  icon: const Icon(Icons.wifi_tethering),
+                  label: const Text('Sab servers ka connection test'),
+                ),
+                const SizedBox(height: 8),
+                for (final ServerProfile profile in ServerManager.servers)
+                  ListTile(
+                    leading: const Icon(Icons.dns_outlined),
+                    title: Text(profile.name),
+                    subtitle: Text(
+                      _serverNotes[profile.id] == null
+                          ? profile.url
+                          : '${profile.url}\n${_serverNotes[profile.id]}',
+                    ),
+                    isThreeLine: _serverNotes[profile.id] != null,
+                  ),
+              ],
+            ),
+    );
+  }
+}

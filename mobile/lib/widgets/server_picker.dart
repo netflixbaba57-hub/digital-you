@@ -1,0 +1,197 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../services/api_service.dart';
+import '../services/server_manager.dart';
+
+/// Saved-server list used on the login page and in Settings:
+/// select any server, add a new one, edit, delete, test connection.
+/// [onSelected] fires with the chosen profile and whether it changed.
+class ServerPicker extends StatefulWidget {
+  const ServerPicker({super.key, required this.onSelected});
+
+  final void Function(ServerProfile profile, bool changed) onSelected;
+
+  @override
+  State<ServerPicker> createState() => _ServerPickerState();
+}
+
+class _ServerPickerState extends State<ServerPicker> {
+  final Map<String, String> _notes = <String, String>{};
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    await ServerManager.load();
+    if (mounted) setState(() => _ready = true);
+  }
+
+  Future<void> _select(ServerProfile profile) async {
+    final bool changed = ServerManager.selected.id != profile.id;
+    await ServerManager.select(profile);
+    await ApiService.loadAuth();
+    if (mounted) setState(() {});
+    widget.onSelected(profile, changed);
+  }
+
+  Future<void> _test(ServerProfile profile) async {
+    setState(() => _notes[profile.id] = 'Check ho raha hai...');
+    final ({bool ok, int millis, String note}) r = await ApiService.testServer(profile.url);
+    if (!mounted) return;
+    setState(() => _notes[profile.id] =
+        r.ok ? 'Mil gaya (${r.note}, ${r.millis}ms)' : 'Nahi mila — ${r.note}');
+  }
+
+  Future<void> _addOrEdit([ServerProfile? existing]) async {
+    final TextEditingController name =
+        TextEditingController(text: existing?.name ?? '');
+    final TextEditingController url =
+        TextEditingController(text: existing?.url ?? '');
+    String error = '';
+    final bool? saved = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, StateSetter setDialog) => AlertDialog(
+          title: Text(existing == null ? 'Naya server add karo' : 'Server edit karo'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(
+                  labelText: 'Server ka naam',
+                  hintText: 'Live IP / Ghar wala / Office',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: url,
+                decoration: const InputDecoration(
+                  labelText: 'Server IP / URL',
+                  hintText: '103.177.241.50:1123',
+                  border: OutlineInputBorder(),
+                ),
+                autocorrect: false,
+                keyboardType: TextInputType.url,
+              ),
+              if (error.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                Text(error, style: const TextStyle(color: Colors.red)),
+              ],
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (!ServerManager.isValidUrl(url.text)) {
+                  setDialog(() => error = 'Sahi IP/URL likho, maslan 103.177.241.50:1123');
+                  return;
+                }
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    if (existing == null) {
+      final ServerProfile profile = await ServerManager.add(name.text, url.text);
+      await ApiService.loadAuth();
+      if (mounted) setState(() {});
+      widget.onSelected(profile, true);
+    } else {
+      await ServerManager.update(existing, name.text, url.text);
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _delete(ServerProfile profile) async {
+    final bool? yes = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Server delete karo?'),
+        content: Text('"${profile.name}" (${profile.url}) list se hat jayega.'),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    final bool done = await ServerManager.delete(profile);
+    if (!mounted) return;
+    if (!done) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aakhri server delete nahi ho sakta.')),
+      );
+      return;
+    }
+    await ApiService.loadAuth();
+    if (mounted) setState(() {});
+    widget.onSelected(ServerManager.selected, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) return const LinearProgressIndicator();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            const Expanded(
+              child: Text('Server select karo',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ),
+            TextButton.icon(
+              onPressed: () => _addOrEdit(),
+              icon: const Icon(Icons.add),
+              label: const Text('Server add karo'),
+            ),
+          ],
+        ),
+        for (final ServerProfile profile in ServerManager.servers)
+          Card(
+            child: ListTile(
+              leading: Icon(
+                ServerManager.selected.id == profile.id
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              title: Text(profile.name),
+              subtitle: Text(
+                _notes[profile.id] == null
+                    ? profile.url
+                    : '${profile.url}\n${_notes[profile.id]}',
+              ),
+              isThreeLine: _notes[profile.id] != null,
+              onTap: () => _select(profile),
+              trailing: PopupMenuButton<String>(
+                onSelected: (String action) {
+                  if (action == 'test') _test(profile);
+                  if (action == 'edit') _addOrEdit(profile);
+                  if (action == 'delete') _delete(profile);
+                },
+                itemBuilder: (BuildContext ctx) => const <PopupMenuEntry<String>>[
+                  PopupMenuItem<String>(value: 'test', child: Text('Connection test')),
+                  PopupMenuItem<String>(value: 'edit', child: Text('Edit')),
+                  PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

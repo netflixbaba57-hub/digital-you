@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
 import 'api_service.dart';
+import 'server_manager.dart';
 
 /// Voice control — Phase 3.
 ///
@@ -67,9 +68,13 @@ class VoiceStatus {
 }
 
 class VoiceService {
-  VoiceService({String? baseUrl})
-      : baseUrl = (baseUrl ?? const String.fromEnvironment('BACKEND_URL', defaultValue: 'http://103.177.241.50:1123'))
-            .replaceAll(RegExp(r'/$'), '');
+  VoiceService({String? baseUrl}) : baseUrl = _resolve(baseUrl);
+
+  static String _resolve(String? given) {
+    final String clean = ServerManager.normalizeUrl(given ?? '');
+    if (clean.isNotEmpty) return clean;
+    return ServerManager.selectedUrl ?? ApiService.defaultBaseUrl;
+  }
 
   final String baseUrl;
   final AudioRecorder _recorder = AudioRecorder();
@@ -85,7 +90,7 @@ class VoiceService {
 
   Future<VoiceStatus> getStatus() async {
     final http.Response r = await http.get(_uri('/api/voice/status'), headers: <String, String>{if (ApiService.authToken != null) 'Authorization': 'Bearer ${ApiService.authToken}'}).timeout(const Duration(seconds: 5));
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}');
+    if (r.statusCode != 200) throw Exception(ApiService.friendlyHttpError(r));
     return VoiceStatus.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
@@ -132,7 +137,7 @@ class VoiceService {
         final String detail = _detailFromBody(r.body);
         throw VoiceUnavailableException(detail);
       }
-      if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}: ${_detailFromBody(r.body)}');
+      if (r.statusCode != 200) throw Exception(ApiService.friendlyHttpError(r));
       final Map<String, dynamic> body = jsonDecode(r.body) as Map<String, dynamic>;
       final String text = (body['text'] as String? ?? '').trim();
       return text.isEmpty ? null : text;
@@ -160,7 +165,7 @@ class VoiceService {
     if (r.statusCode == 503) {
       throw VoiceUnavailableException(_detailFromBody(r.body));
     }
-    if (r.statusCode != 200) throw Exception('Backend error ${r.statusCode}: ${_detailFromBody(r.body)}');
+    if (r.statusCode != 200) throw Exception(ApiService.friendlyHttpError(r));
     final Directory dir = await getTemporaryDirectory();
     final File file = File('${dir.path}/digital-you-reply.wav');
     await file.writeAsBytes(r.bodyBytes);

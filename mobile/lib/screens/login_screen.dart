@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/api_service.dart';
+import '../services/server_manager.dart';
+import '../widgets/server_picker.dart';
 
-/// Separate login per user. Each account's data (memory, personality,
-/// videos, documents, tasks, reminders) is scoped on the backend to
+/// Login page — always shown on a fresh install and whenever there
+/// is no valid session for the selected server. Pick any saved
+/// server (live IP, LAN, or your own added server), test it, then
+/// login/register. Each account's data is scoped on the backend to
 /// that login — one user can never see another user's data.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.onLoggedIn});
@@ -18,49 +21,31 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _username = TextEditingController();
   final TextEditingController _password = TextEditingController();
-  final TextEditingController _backendUrl = TextEditingController();
   String _connNote = '';
   bool _registerMode = false;
   bool _busy = false;
+  bool _showPassword = false;
   String _error = '';
 
   @override
-  void initState() {
-    super.initState();
-    _loadBackendUrl();
-  }
-
-  Future<void> _loadBackendUrl() async {
-    String? saved;
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      saved = prefs.getString(ApiService.backendUrlKey);
-    } catch (_) {}
-    if (!mounted) return;
-    setState(() => _backendUrl.text = saved ?? ApiService().baseUrl);
-  }
-
-  Future<ApiService> _api() async {
-    final String url = _backendUrl.text.trim().replaceAll(RegExp(r'/$'), '');
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      if (url.isNotEmpty) await prefs.setString(ApiService.backendUrlKey, url);
-    } catch (_) {}
-    return ApiService(baseUrl: url.isEmpty ? null : url);
+  void dispose() {
+    _username.dispose();
+    _password.dispose();
+    super.dispose();
   }
 
   Future<void> _testConnection() async {
-    setState(() => _connNote = 'Backend check ho raha hai...');
-    final ApiService api = await _api();
-    final bool ok = await api.healthCheck();
+    setState(() => _connNote = 'Server check ho raha hai...');
+    final ({bool ok, int millis, String note}) r =
+        await ApiService.testServer(ServerManager.selected.url);
     if (!mounted) return;
-    setState(() => _connNote = ok
-        ? 'Backend mil gaya: ${api.baseUrl}'
-        : 'Backend nahi mila: ${api.baseUrl} — IP/port aur internet check karo.');
+    setState(() => _connNote = r.ok
+        ? 'Server mil gaya: ${ServerManager.selected.url} (${r.note}, ${r.millis}ms)'
+        : 'Server nahi mila: ${ServerManager.selected.url} — ${r.note}');
   }
 
   Future<void> _submit() async {
-    final String username = _username.text.trim();
+    final String username = _username.text.trim().toLowerCase();
     final String password = _password.text;
     if (username.length < 3 || password.length < 6) {
       setState(() => _error = 'Username kam se kam 3 aur password 6 characters ka ho.');
@@ -70,7 +55,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _busy = true;
       _error = '';
     });
-    final ApiService api = await _api();
+    final ApiService api = ApiService();
     final String? error = _registerMode
         ? await api.register(username, password)
         : await api.login(username, password);
@@ -88,37 +73,36 @@ class _LoginScreenState extends State<LoginScreen> {
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(32),
+          padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               const Icon(Icons.lock_person, size: 64),
               const SizedBox(height: 16),
               Text(
                 _registerMode ? 'Naya account banao' : 'Digital You login',
                 style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                textAlign: TextAlign.center,
               ),
               const SizedBox(height: 8),
               const Text(
                 'Har user ka alag login hai. Tumhara data sirf tumhe dikhega, kisi aur ko nahi.',
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 24),
-              TextField(
-                controller: _backendUrl,
-                decoration: const InputDecoration(
-                  labelText: 'Backend URL (live IP:1123)',
-                  hintText: 'http://103.177.241.50:1123',
-                  border: OutlineInputBorder(),
-                ),
-                autocorrect: false,
-                keyboardType: TextInputType.url,
+              const SizedBox(height: 20),
+              ServerPicker(
+                onSelected: (ServerProfile profile, bool changed) {
+                  setState(() {
+                    _connNote = '';
+                    _error = '';
+                  });
+                },
               ),
-              const SizedBox(height: 8),
               TextButton.icon(
                 onPressed: _busy ? null : _testConnection,
                 icon: const Icon(Icons.wifi_tethering),
-                label: const Text('Backend connection test karo'),
+                label: const Text('Selected server ka connection test karo'),
               ),
               if (_connNote.isNotEmpty)
                 Text(_connNote, textAlign: TextAlign.center),
@@ -130,20 +114,27 @@ class _LoginScreenState extends State<LoginScreen> {
                   border: OutlineInputBorder(),
                 ),
                 autocorrect: false,
+                textInputAction: TextInputAction.next,
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _password,
-                obscureText: true,
-                decoration: const InputDecoration(
+                obscureText: !_showPassword,
+                decoration: InputDecoration(
                   labelText: 'Password',
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    onPressed: () => setState(() => _showPassword = !_showPassword),
+                    icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                  ),
                 ),
-                onSubmitted: (_) => _submit(),
+                onSubmitted: (_) => _busy ? null : _submit(),
               ),
               if (_error.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 12),
-                Text(_error, style: const TextStyle(color: Colors.red)),
+                Text(_error,
+                    style: const TextStyle(color: Colors.red),
+                    textAlign: TextAlign.center),
               ],
               const SizedBox(height: 20),
               FilledButton(
@@ -156,10 +147,12 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 8),
               TextButton(
-                onPressed: () => setState(() {
-                  _registerMode = !_registerMode;
-                  _error = '';
-                }),
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
+                          _registerMode = !_registerMode;
+                          _error = '';
+                        }),
                 child: Text(_registerMode
                     ? 'Pehle se account hai? Login karo'
                     : 'Naya user ho? Account banao'),

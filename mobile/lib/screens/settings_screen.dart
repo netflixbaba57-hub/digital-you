@@ -7,20 +7,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
+import '../services/server_manager.dart';
+import '../widgets/server_picker.dart';
 
 /// Settings — backend URL, security notes. Biometrics / encryption: Phase 10.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, required this.onLoggedOut});
+
+  final VoidCallback onLoggedOut;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final TextEditingController _urlController = TextEditingController();
   final TextEditingController _sampleController = TextEditingController();
   final TextEditingController _importPathController = TextEditingController();
-  String _saved = '';
   PersonalityProfile _profile = PersonalityProfile.empty();
   String _profileNote = 'Loading personality…';
   String _styleResult = '';
@@ -37,12 +39,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final url = prefs.getString(ApiService.backendUrlKey) ?? ApiService.defaultBaseUrl;
-    if (mounted) {
-      _urlController.text = url;
-      setState(() => _saved = url);
-    }
+    await ServerManager.load();
     await _loadProfile();
     await _loadSecurity();
   }
@@ -52,7 +49,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final prefs = await SharedPreferences.getInstance();
     final bool lockOn = prefs.getBool('biometric_lock') ?? false;
     try {
-      final SecurityStatus status = await ApiService(baseUrl: _urlController.text.trim().isEmpty ? null : _urlController.text.trim()).getSecurityStatus();
+      final SecurityStatus status = await ApiService().getSecurityStatus();
       if (mounted) {
         setState(() {
           _securityNote = status.summary;
@@ -98,7 +95,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// plain text (never tokens) — keep it somewhere safe.
   Future<void> _exportBackup() async {
     try {
-      final Map<String, dynamic> backup = await ApiService(baseUrl: _urlController.text.trim()).exportBackup();
+      final Map<String, dynamic> backup = await ApiService().exportBackup();
       final Directory dir = await getApplicationDocumentsDirectory();
       final String name = 'digital-you-backup-${DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first}.json';
       final File file = File('${dir.path}/$name');
@@ -139,7 +136,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final String raw = await File(path).readAsString();
       final Map<String, dynamic> backup = jsonDecode(raw) as Map<String, dynamic>;
-      final Map<String, dynamic> result = await ApiService(baseUrl: _urlController.text.trim()).importBackup(backup, confirm: true);
+      final Map<String, dynamic> result = await ApiService().importBackup(backup, confirm: true);
       if (mounted) {
         setState(() => _backupNote = 'Backup restored: ${result['imported']}');
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Backup restored.')));
@@ -167,7 +164,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (yes != true) return;
     try {
-      final Map<String, dynamic> result = await ApiService(baseUrl: _urlController.text.trim()).eraseAllData(confirm: true);
+      final Map<String, dynamic> result = await ApiService().eraseAllData(confirm: true);
       if (mounted) {
         setState(() {
           _backupNote = 'All data erased: ${result['deleted']}';
@@ -184,7 +181,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _loadProfile() async {
     try {
-      final profile = await ApiService(baseUrl: _urlController.text.trim().isEmpty ? null : _urlController.text.trim()).getPersonalityProfile();
+      final profile = await ApiService().getPersonalityProfile();
       if (mounted) setState(() { _profile = profile; _profileNote = profile.summary; });
     } catch (e) {
       if (mounted) setState(() => _profileNote = 'Personality unavailable — is the backend running? ($e)');
@@ -198,7 +195,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     try {
-      final profile = await ApiService(baseUrl: _urlController.text.trim()).addPersonalitySample(text);
+      final profile = await ApiService().addPersonalitySample(text);
       _sampleController.clear();
       if (mounted) {
         setState(() { _profile = profile; _profileNote = profile.summary; });
@@ -223,7 +220,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (yes != true) return;
     try {
-      await ApiService(baseUrl: _urlController.text.trim()).resetPersonality();
+      await ApiService().resetPersonality();
       if (mounted) {
         setState(() { _profile = PersonalityProfile.empty(); _profileNote = _profile.summary; _styleResult = ''; });
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Personality reset.')));
@@ -235,27 +232,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _testStyle() async {
     try {
-      final reply = await ApiService(baseUrl: _urlController.text.trim()).styleTest('Salam, kya haal hai?');
+      final reply = await ApiService().styleTest('Salam, kya haal hai?');
       if (mounted) setState(() => _styleResult = reply);
     } catch (e) {
       if (mounted) setState(() => _styleResult = 'Style test failed: $e');
     }
   }
 
-  Future<void> _save() async {
-    final url = _urlController.text.trim();
-    if (url.isEmpty) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(ApiService.backendUrlKey, url);
-    if (mounted) {
-      setState(() => _saved = url);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Backend URL saved. Restart the app to apply.')));
-    }
-  }
-
   @override
   void dispose() {
-    _urlController.dispose();
     _sampleController.dispose();
     _importPathController.dispose();
     super.dispose();
@@ -268,19 +253,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          const Text('Backend', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Text('Servers', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          TextField(
-            controller: _urlController,
-            decoration: const InputDecoration(
-              labelText: 'Backend URL',
-              hintText: 'http://192.168.1.10:8000',
-              border: OutlineInputBorder(),
-            ),
+          const Text('Jis server se connect karna hai wo select karo. Server badalne par logout ho jayega, phir us server par login karna hoga.'),
+          const SizedBox(height: 8),
+          ServerPicker(
+            onSelected: (ServerProfile profile, bool changed) async {
+              if (!changed) return;
+              await ApiService().logout();
+              if (mounted) widget.onLoggedOut();
+            },
           ),
-          const SizedBox(height: 8),
-          FilledButton(onPressed: _save, child: const Text('Save backend URL')),
-          Text('Saved: $_saved'),
           const Divider(height: 32),
           const Text('Personality', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
@@ -354,17 +337,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: Text('Logout (${ApiService.authUsername ?? 'user'})'),
             subtitle: const Text('Doosra user apne login se aayega, tumhara data use nahi dikhega.'),
             onTap: () async {
-              final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-              await ApiService(baseUrl: _urlController.text.trim().isEmpty ? null : _urlController.text.trim()).logout();
-              messenger.showSnackBar(
-                const SnackBar(content: Text('Logout ho gaya. App dobara kholo to login aayega.')),
-              );
+              await ApiService().logout();
+              if (mounted) widget.onLoggedOut();
             },
           ),
           const ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('About'),
-            subtitle: Text('Digital You v1.1.0 — Phase 11 (final deployment). Free / open-source only, no paid AI APIs. Data stays on your own PC.'),
+            subtitle: Text('Digital You v1.2.0 — multi-server login + Tools. Free / open-source only, no paid AI APIs. Data stays on your own PC.'),
           ),
         ],
       ),

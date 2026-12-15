@@ -8,6 +8,7 @@ import 'screens/login_screen.dart';
 import 'screens/memory_screen.dart';
 import 'screens/responder_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/tools_screen.dart';
 import 'screens/video_screen.dart';
 import 'services/api_service.dart';
 import 'services/auth_service.dart';
@@ -50,10 +51,15 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
       lockOn = false;
     }
     await ApiService.loadAuth();
+    // Fresh install / no token / expired token -> login page lazmi.
+    bool loggedIn = false;
+    if (ApiService.authToken != null) {
+      loggedIn = await ApiService().validateSession();
+    }
     if (!mounted) return;
     setState(() {
       _locked = lockOn;
-      _loggedIn = ApiService.authToken != null;
+      _loggedIn = loggedIn;
       _checking = false;
     });
     if (lockOn) await _unlock();
@@ -84,7 +90,7 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
               ? LockScreen(note: _lockNote, onUnlock: _unlock, onSkip: () => setState(() => _locked = false))
               : !_loggedIn
                   ? LoginScreen(onLoggedIn: () => setState(() => _loggedIn = true))
-                  : const MainShell(),
+                  : MainShell(onLoggedOut: () => setState(() => _loggedIn = false)),
     );
   }
 }
@@ -128,7 +134,9 @@ class LockScreen extends StatelessWidget {
 }
 
 class MainShell extends StatefulWidget {
-  const MainShell({super.key});
+  const MainShell({super.key, required this.onLoggedOut});
+
+  final VoidCallback onLoggedOut;
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -137,15 +145,16 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _index = 0;
 
-  static const List<Widget> _pages = <Widget>[
-    HomeScreen(),
-    ConversationScreen(),
-    MemoryScreen(),
-    VideoScreen(),
-    IntegrationsScreen(),
-    ResponderScreen(),
-    SettingsScreen(),
-  ];
+  List<Widget> get _pages => <Widget>[
+        const HomeScreen(),
+        const ConversationScreen(),
+        const MemoryScreen(),
+        const VideoScreen(),
+        const IntegrationsScreen(),
+        const ResponderScreen(),
+        const ToolsScreen(),
+        SettingsScreen(onLoggedOut: widget.onLoggedOut),
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -161,6 +170,7 @@ class _MainShellState extends State<MainShell> {
           NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library), label: 'Videos'),
           NavigationDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: 'Apps'),
           NavigationDestination(icon: Icon(Icons.mark_email_read_outlined), selectedIcon: Icon(Icons.mark_email_read), label: 'Responder'),
+          NavigationDestination(icon: Icon(Icons.build_outlined), selectedIcon: Icon(Icons.build), label: 'Tools'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
         ],
       ),
