@@ -1,9 +1,14 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:digital_you/main.dart';
+import 'package:digital_you/screens/image_viewer_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  imageViewerTests();
   testWidgets('Fresh install shows login page with server list', (WidgetTester tester) async {
     // The app reads the biometric-lock flag from SharedPreferences on
     // startup; without mock values that call never completes in a
@@ -30,5 +35,27 @@ void main() {
     expect(find.text('Live IP (internet)'), findsOneWidget);
     expect(find.text('LAN (ghar/office Wi-Fi)'), findsOneWidget);
     expect(find.text('Login'), findsOneWidget);
+  });
+}
+
+// v1.2.1: chat image tap -> fullscreen viewer khulta hai.
+
+const String _png1x1 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
+void imageViewerTests() {
+  testWidgets('Chat image tap opens fullscreen viewer', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: ChatImage(imageBase64: _png1x1, title: 'Network Diagram'))),
+    );
+    expect(find.text('Tap: bara karo'), findsOneWidget);
+    await tester.tap(find.text('Tap: bara karo'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerScreen), findsOneWidget);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(find.byIcon(Icons.download), findsOneWidget);
+    expect(find.byIcon(Icons.share), findsOneWidget);
+    // sanity: base64 decodes
+    expect(base64Decode(_png1x1), isA<Uint8List>());
   });
 }

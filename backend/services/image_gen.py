@@ -24,43 +24,102 @@ try:
 except Exception:  # pragma: no cover - Pillow is in requirements.txt
     Image = ImageDraw = ImageFont = None
 
-FLOW_WORDS = ("flowchart", "flow chart", "diagram", "chart banao", "chart bana")
-IMAGE_WORDS = (
-    "image banao", "image bana", "tasveer banao", "tasveer bana",
-    "poster banao", "poster bana", "photo banao", "picture banao",
-    "generate image", "make an image", "draw ",
-)
-
-
 def image_available() -> bool:
     return Image is not None
 
 
+DIAGRAM_NOUNS = ("flowchart", "flow chart", "diagram", "topology", "network map",
+                 "map", "chart", "flow")
+IMAGE_NOUNS = ("image", "tasveer", "poster", "photo", "picture", "pic")
+CREATE_VERBS = ("banao", "bana do", "bana", "create", "make", "draw", "design",
+                "generate", "kar do", "karo", "chahiye", "dikhao")
+FLOW_WORDS = DIAGRAM_NOUNS
+IMAGE_WORDS = IMAGE_NOUNS
+
+# Named devices recognised in a network-diagram request, in the order a
+# sensible office/home network is drawn (WAN -> edge -> core -> clients).
+NETWORK_DEVICES = [
+    ("internet", "Internet"), ("wan", "WAN"), ("modem", "Modem"),
+    ("mikrotik", "MikroTik Router"), ("router", "Router"),
+    ("pfsense", "pfSense Firewall"), ("firewall", "Firewall"),
+    ("esxi", "ESXi Server"), ("server", "Server"), ("nas", "NAS"),
+    ("switch", "Switch"), ("access point", "Access Point"),
+    ("wifi", "Wi-Fi AP"), ("wi-fi", "Wi-Fi AP"), ("ap", "Access Point"),
+    ("cctv", "CCTV / NVR"), ("nvr", "CCTV / NVR"), ("camera", "Cameras"),
+    ("printer", "Printer"), ("pc", "PCs"), ("computer", "Computers"),
+    ("laptop", "Laptops"), ("mobile", "Mobiles"), ("phone", "Phones"),
+    ("user", "Users"), ("client", "Clients"),
+]
+DEFAULT_NETWORK_NODES = ["Internet", "MikroTik Router", "pfSense Firewall",
+                         "Switch", "Wi-Fi AP", "Users / PCs"]
+
+
+def _has_word(low: str, words) -> bool:
+    return any(re.search(r"\b" + re.escape(w) + r"\b", low) for w in words)
+
+
 def detect_image_request(message: str) -> str | None:
-    """Return 'flowchart', 'image', or None for a chat message."""
-    low = message.lower()
-    if any(w in low for w in FLOW_WORDS):
+    """Return 'flowchart', 'image', or None. Roman Urdu + English, any
+    word order: noun + create-verb, or an explicit step list after a
+    diagram noun. A bare question about images is NOT a request."""
+    low = message.lower().strip()
+    if not low:
+        return None
+    verb = _has_word(low, CREATE_VERBS)
+    if _has_word(low, DIAGRAM_NOUNS) and (verb or "->" in low or ":" in low):
         return "flowchart"
-    if any(w in low for w in IMAGE_WORDS):
+    if _has_word(low, IMAGE_NOUNS) and verb:
         return "image"
     return None
 
 
+def is_network_diagram(message: str) -> bool:
+    low = message.lower()
+    return ("network" in low or "topology" in low
+            or sum(1 for k, _ in NETWORK_DEVICES
+                   if re.search(r"\b" + re.escape(k) + r"\b", low)) >= 2)
+
+
+def network_nodes(message: str) -> list[str]:
+    """Devices named in the prompt (canonical order), else the default
+    office network. Explicit 'A -> B -> C' steps always win."""
+    prompt = _clean_prompt(message)
+    if "->" in prompt or "→" in prompt:
+        steps = parse_steps(prompt)
+        if len(steps) >= 2:
+            return steps
+    low = message.lower()
+    found: list[str] = []
+    for key, label in NETWORK_DEVICES:
+        if re.search(r"\b" + re.escape(key) + r"\b", low) and label not in found:
+            found.append(label)
+    # 'network diagram banao' names no device -> default sensible layout.
+    found = [n for n in found if n not in ("Users", "Clients")] or []
+    if len(found) < 3:
+        return list(DEFAULT_NETWORK_NODES)
+    if not any(n in found for n in ("Users / PCs", "PCs", "Computers",
+                                    "Laptops", "Mobiles", "Phones")):
+        found.append("Users / PCs")
+    return found[:10]
+
+
 def _clean_prompt(message: str) -> str:
     text = message.strip()
-    # Drop the command part before ':' when present.
     if ":" in text:
         head, tail = text.split(":", 1)
-        if any(w in head.lower() for w in FLOW_WORDS + IMAGE_WORDS + ("banao", "bana")):
+        if detect_image_request(head) or _has_word(head.lower(), CREATE_VERBS):
             text = tail.strip()
-    for phrase in (
-        "flowchart banao", "flow chart banao", "diagram banao", "diagram bana do",
-        "image banao", "image bana do", "tasveer banao", "poster banao",
-        "poster bana do", "photo banao", "picture banao", "generate image",
-        "make an image", "bana do", "banao",
-    ):
-        text = re.sub(re.escape(phrase), "", text, flags=re.IGNORECASE).strip(" :-")
-    return text or message.strip()
+    for phrase in sorted(
+            [f"{n} {v}" for n in DIAGRAM_NOUNS + IMAGE_NOUNS
+             for v in ("banao", "bana do", "create karo", "create", "generate",
+                       "make", "draw", "design", "bana", "karo")]
+            + ["network diagram", "bana do", "banao", "create karo",
+               "generate karo", "draw karo", "please", "mujhe", "ek", "aik"],
+            key=len, reverse=True):
+        text = re.sub(r"\b" + re.escape(phrase) + r"\b", "", text,
+                      flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip(" :-")
+    return text
 
 
 def parse_steps(prompt: str) -> list[str]:
@@ -68,8 +127,7 @@ def parse_steps(prompt: str) -> list[str]:
     steps = [re.sub(r"^\s*\d+[\).\s]*", "", p).strip(" .") for p in parts]
     steps = [s for s in steps if s]
     if len(steps) < 2:
-        # Fall back to comma / 'aur' separated pieces, else one box.
-        parts = re.split(r",|\baur\b", prompt, flags=re.IGNORECASE)
+        parts = re.split(r",|\baur\b|\band\b", prompt, flags=re.IGNORECASE)
         steps = [p.strip(" .") for p in parts if p.strip(" .")]
     return steps[:12] or [prompt]
 
@@ -180,16 +238,26 @@ def generate_image(message: str, kind: str | None = None) -> dict:
         return {"ok": False, "error": "Pillow is not installed on the backend. "
                 "Install it with: pip install Pillow and restart the backend."}
     kind = kind or detect_image_request(message) or "image"
-    prompt = _clean_prompt(message)
-    if kind == "flowchart":
-        png = generate_flowchart_png(prompt)
+    prompt = _clean_prompt(message) or "Digital You"
+    if kind == "flowchart" and is_network_diagram(message):
+        steps = network_nodes(message)
+        png = generate_flowchart_png(" -> ".join(steps), title="Network Diagram")
+        reply = ("Network diagram bana diya hai: " + " -> ".join(steps) +
+                 ". Image par tap karo — bari screen par khulegi, zoom, "
+                 "save aur share bhi kar sakte ho.")
+    elif kind == "flowchart":
         steps = parse_steps(prompt)
+        if len(steps) < 2:  # bare "diagram banao" — never one messy box
+            steps = [prompt.title() or "Start", "Process", "Done"]
+        png = generate_flowchart_png(" -> ".join(steps))
         reply = ("Flowchart bana diya hai: " + " -> ".join(steps) +
-                 ". Image neeche chat me hai, download/save kar sakte ho.")
+                 ". Image par tap karo — bari screen par khulegi, zoom, "
+                 "save aur share bhi kar sakte ho.")
     else:
         png = generate_poster_png(prompt)
         steps = []
-        reply = (f"Image bana di hai: {prompt}. Ye local poster/infographic style "
+        reply = (f"Image bana di hai: {prompt}. Image par tap karo — bari screen "
+                 "par khulegi, zoom/save/share ho sakta hai. Ye local poster style "
                  "image hai jo backend par bani hai, koi cloud API use nahi hui.")
     return {
         "ok": True,

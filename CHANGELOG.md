@@ -1,3 +1,9 @@
+## v1.2.1 — Chat image/diagram fix + attachments (2026-12-15)
+- Backend: image/diagram detection broadened (Roman Urdu + English, any word order): "network diagram banao", "image create karo", "topology design karo", "poster generate karo" sab chalte hain; bare network diagram default nodes (Internet -> MikroTik -> pfSense -> Switch -> Wi-Fi AP -> Users/PCs) ke sath banta hai, named devices parse hote hain. Multi-step task mode me bhi image/diagram request image return karti hai (pehle sirf text aata tha).
+- Backend: `POST/GET/DELETE /api/attachments` — har tarah ki file attach (image/pdf/docx/xlsx/pptx/txt/csv/json/zip/...), 25 MB max, per-user scoped storage, safe filename/path-traversal guard, text extraction (txt/md/csv/json/log, PDF via pypdf, docx/xlsx/pptx/zip via stdlib), kuch execute nahi hota. Chat `attachment_ids` ke sath extracted content LLM context me jata hai.
+- Mobile: chat image par tap = fullscreen viewer (pinch zoom, gallery save, share, broken-image retry). Attach button: koi bhi file pick/upload, pending chip, image preview bubble me, sawal ke sath backend ko jati hai.
+- App version 1.2.1+4 (backend 1.1.0).
+
 ## v1.2.0 — Multi-server login + Tools (2026-12-15)
 - Mobile: multiple saved servers (add/edit/delete/select) with presets Live IP `http://103.177.241.50:1123` and LAN `http://192.168.9.198:1123`; login page always on fresh install / no valid session, token validated via `/api/auth/me` on startup and scoped per server; Settings server switch logs out to the login page; URL normalization (bare `IP:port` works, trailing slash stripped, bad URL never crashes); friendly Roman Urdu errors; chat timeout 60s -> 180s for the slow local model; style-test now sends the auth header; logout now returns to the login page.
 - Mobile: new Tools tab — selected-server health/version, login user, Ollama brain, voice (STT/TTS/ffmpeg), image/flowchart, memory/corpus count, and a connection test of every saved server.

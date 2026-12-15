@@ -158,6 +158,8 @@ from services.tasks import (
     search_history,
 )
 from services.image_gen import detect_image_request, generate_image, image_available
+from services import attachments as attachments_svc
+from services.auth_users import current_user_id
 from services.voice import ALLOWED_EXTENSIONS, speak_text, transcribe_file, voice_status
 
 router = APIRouter()
@@ -171,6 +173,7 @@ class HistoryTurn(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     history: list[HistoryTurn] | None = None
+    attachment_ids: list[str] = []  # uploaded via POST /api/attachments
 
 
 class ChatResponse(BaseModel):
@@ -349,6 +352,34 @@ def images_status() -> dict:
             "kinds": ["flowchart", "image"]}
 
 
+@router.post("/attachments", status_code=201)
+def upload_attachment(file: UploadFile = File(...)) -> dict:
+    """Attach any file (image/pdf/doc/xls/txt/zip/...). Stored per-user
+    under storage/attachments/<user_id>/, 25 MB max, text extracted
+    where safe, nothing ever executed."""
+    raw = file.file.read(attachments_svc.MAX_BYTES + 1)
+    try:
+        return attachments_svc.save_attachment(
+            settings.storage_dir, current_user_id.get(),
+            file.filename or "file", file.content_type or "", raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/attachments")
+def get_attachments() -> dict:
+    return {"attachments": attachments_svc.list_attachments(
+        settings.storage_dir, current_user_id.get())}
+
+
+@router.delete("/attachments/{att_id}")
+def remove_attachment(att_id: str) -> dict:
+    if not attachments_svc.delete_attachment(
+            settings.storage_dir, current_user_id.get(), att_id):
+        raise HTTPException(status_code=404, detail="attachment not found")
+    return {"deleted": att_id}
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
     # Image / flowchart requests are drawn locally and returned inside
@@ -378,7 +409,14 @@ def chat(req: ChatRequest) -> ChatResponse:
     history = (
         [{"role": t.role, "content": t.content} for t in req.history] if req.history else None
     )
-    return ChatResponse(**answer(req.message, history=history))
+    message = req.message
+    if req.attachment_ids:
+        ctx = attachments_svc.attachment_context(
+            settings.storage_dir, current_user_id.get(), req.attachment_ids)
+        if ctx:
+            message = (f"{req.message}\n\nAttached file(s) ka content "
+                       f"(isi par jawab do):\n{ctx}")
+    return ChatResponse(**answer(message, history=history))
 
 
 @router.get("/memory")
@@ -921,6 +959,19 @@ def run_complex_task(req: TaskRunRequest) -> dict:
     ...), and return one combined answer with the per-step plan.
     A follow-up ("us video ke baare me aur batao") is resolved
     against ``history`` first. 422 on an empty instruction."""
+    # Image/diagram requests inside task mode must still return an
+    # image — route them before the task planner (loly bug: task mode
+    # me "network diagram banao" sirf text deta tha, image nahi).
+    kind = detect_image_request(req.instruction)
+    if kind:
+        result = generate_image(req.instruction, kind=kind)
+        if result.get("ok"):
+            return {
+                "id": 0, "instruction": req.instruction, "language": "roman_urdu",
+                "plan": [{"type": "image_generation", "status": "done"}],
+                "final_answer": result["reply"], "status": "done",
+                "image_base64": result["image_base64"], "image_kind": kind,
+            }
     history = (
         [{"role": t.role, "content": t.content} for t in req.history] if req.history else None
     )

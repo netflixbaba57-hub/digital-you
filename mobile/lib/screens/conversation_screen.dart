@@ -1,10 +1,12 @@
 import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/chat_message.dart';
 import '../services/api_service.dart';
 import '../services/voice_service.dart';
+import 'image_viewer_screen.dart';
 
 /// Conversation screen — Phase 2 text chat + Phase 3 voice.
 /// Mic button in the input row: tap to record, tap again to stop and
@@ -29,6 +31,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
   bool _recording = false;
   bool _taskMode = false;
   int _speakingIndex = -1;
+  // Pending attachment (uploaded, next message ke sath jayegi).
+  String? _pendingAttId;
+  String? _pendingAttName;
+  String? _pendingAttImage; // base64 preview when the file is an image
+  bool _uploading = false;
 
   @override
   void dispose() {
@@ -38,11 +45,21 @@ class _ConversationScreenState extends State<ConversationScreen> {
   }
 
   Future<void> _send([String? text]) async {
-    final String message = (text ?? _controller.text).trim();
-    if (message.isEmpty || _sending) return;
+    String message = (text ?? _controller.text).trim();
+    if ((message.isEmpty && _pendingAttId == null) || _sending) return;
+    if (message.isEmpty) message = 'Is attached file ko parh kar summary batao.';
+    final List<String> attIds = _pendingAttId == null ? const <String>[] : <String>[_pendingAttId!];
+    final String? attName = _pendingAttName;
+    final String? attImage = _pendingAttImage;
     _controller.clear();
     setState(() {
-      _messages.add(ChatMessage(text: message, isUser: true, isVoice: text != null));
+      _messages.add(ChatMessage(
+        text: message, isUser: true, isVoice: text != null,
+        imageBase64: attImage, attachmentName: attName,
+      ));
+      _pendingAttId = null;
+      _pendingAttName = null;
+      _pendingAttImage = null;
       _sending = true;
     });
     try {
@@ -64,10 +81,12 @@ class _ConversationScreenState extends State<ConversationScreen> {
               isUser: false,
               meta: 'Multi-step task • ${run.status} • ${run.language}',
               steps: run.stepLines,
+              imageBase64: run.imageBase64,
             )));
       } else {
         final reply = await _api.sendChat(
           message,
+          attachmentIds: attIds,
           history: _messages
               .map((ChatMessage m) => <String, String>{
                     'role': m.isUser ? 'user' : 'assistant',
@@ -88,6 +107,40 @@ class _ConversationScreenState extends State<ConversationScreen> {
       setState(() => _messages.add(ChatMessage(text: 'Could not reach the backend: $e', isUser: false)));
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _attach() async {
+    final PlatformFile? f = await FilePicker.pickFile(
+      type: FileType.any, // har tarah ki file: image/pdf/doc/xls/txt/zip...
+    );
+    if (f == null || f.path == null) return;
+    setState(() => _uploading = true);
+    try {
+      final Map<String, dynamic> att = await _api.uploadAttachment(f.path!, f.name);
+      if (!mounted) return;
+      final String ext = f.extension?.toLowerCase() ?? '';
+      String? preview;
+      if (<String>['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].contains(ext)) {
+        try {
+          preview = base64Encode(await f.readAsBytes());
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _pendingAttId = att['id'] as String?;
+        _pendingAttName = f.name;
+        _pendingAttImage = preview;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Attach ho gayi: ${f.name} — ab sawal likh kar bhejo.')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Attach nahi hui: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _uploading = false);
     }
   }
 
@@ -183,17 +236,19 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                     ],
                                   ],
                                 ),
-                                // Locally generated image / flowchart in chat.
+                                if (m.attachmentName != null) ...<Widget>[
+                                  const SizedBox(height: 6),
+                                  Chip(
+                                    avatar: const Icon(Icons.attach_file, size: 16),
+                                    label: Text(m.attachmentName!),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ],
+                                // Generated diagram/image ya attached photo:
+                                // tap = fullscreen viewer (zoom/save/share).
                                 if (m.imageBase64 != null) ...<Widget>[
                                   const SizedBox(height: 8),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(12),
-                                    child: Image.memory(
-                                      base64Decode(m.imageBase64!),
-                                      width: 320,
-                                      fit: BoxFit.contain,
-                                    ),
-                                  ),
+                                  ChatImage(imageBase64: m.imageBase64!),
                                 ],
                                 if (m.meta != null) ...<Widget>[
                                   const SizedBox(height: 6),
@@ -264,10 +319,34 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 ],
               ),
             ),
+          if (_pendingAttName != null || _uploading)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+              child: Row(
+                children: <Widget>[
+                  if (_uploading) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                  if (_pendingAttName != null)
+                    Chip(
+                      avatar: const Icon(Icons.attach_file, size: 16),
+                      label: Text(_pendingAttName!),
+                      onDeleted: () => setState(() {
+                        _pendingAttId = null;
+                        _pendingAttName = null;
+                        _pendingAttImage = null;
+                      }),
+                    ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.all(8),
             child: Row(
               children: <Widget>[
+                IconButton(
+                  icon: const Icon(Icons.attach_file),
+                  onPressed: (_sending || _uploading) ? null : _attach,
+                  tooltip: 'File attach karo (image/pdf/doc/xls/txt/zip...)',
+                ),
                 IconButton(
                   icon: Icon(_recording ? Icons.mic : Icons.mic_none, color: _recording ? Colors.red : null),
                   onPressed: _sending ? null : _onMicPressed,

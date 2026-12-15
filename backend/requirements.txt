@@ -12,3 +12,4 @@ cryptography==44.0.0
 # requirements-voice.txt — they are not installed with the core backend,
 # so a failed voice install can never break chat/memory. See that file.
 Pillow==11.0.0
+pypdf==5.1.0  # PDF attachment text extraction

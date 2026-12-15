@@ -1,7 +1,7 @@
 name: digital_you
 description: "Digital You — standalone, self-hosted personal AI (Phase 11 — final deployment)."
 publish_to: "none"
-version: 1.2.0+3
+version: 1.2.1+4
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -29,6 +29,9 @@ dependencies:
   # Graceful when the device has no biometrics enrolled — see
   # lib/services/auth_service.dart. Not tested on a real device here.
   local_auth: ^2.3.0
+  share_plus: ^13.3.1
+  gal: ^3.0.1
+  file_picker: ^13.6.3
 
 dev_dependencies:
   flutter_test:

@@ -614,7 +614,7 @@ class ApiService {
     }
   }
 
-  Future<ChatReply> sendChat(String message, {List<Map<String, String>>? history}) async {
+  Future<ChatReply> sendChat(String message, {List<Map<String, String>>? history, List<String> attachmentIds = const <String>[]}) async {
     final http.Response r = await http
         .post(
           _uri('/api/chat'),
@@ -622,11 +622,35 @@ class ApiService {
           body: jsonEncode(<String, dynamic>{
             'message': message,
             if (history != null) 'history': history,
+            if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
           }),
         )
         .timeout(const Duration(seconds: 180));
     if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ChatReply.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  // --- Attachments: har tarah ki file chat me attach karo -------------------
+  Future<Map<String, dynamic>> uploadAttachment(String filePath, String filename) async {
+    final http.MultipartRequest request = http.MultipartRequest('POST', _uri('/api/attachments'));
+    request.headers.addAll(_authHeaders);
+    request.files.add(await http.MultipartFile.fromPath('file', filePath, filename: filename));
+    final http.StreamedResponse streamed = await request.send().timeout(const Duration(minutes: 3));
+    final http.Response r = await http.Response.fromStream(streamed);
+    if (r.statusCode != 201) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<List<Map<String, dynamic>>> listAttachments() async {
+    final http.Response r = await http.get(_uri('/api/attachments'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return ((jsonDecode(r.body) as Map<String, dynamic>)['attachments'] as List<dynamic>)
+        .map((dynamic e) => e as Map<String, dynamic>).toList();
+  }
+
+  Future<void> deleteAttachment(String id) async {
+    final http.Response r = await http.delete(_uri('/api/attachments/$id'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
   }
 
   // --- Memory (Phase 5) ----------------------------------------------------
@@ -1022,7 +1046,7 @@ class ApiService {
 /// One multi-step task run (Phase 9): the plan the backend ran, each
 /// step's status, and the combined final answer.
 class TaskRun {
-  const TaskRun({required this.id, required this.instruction, required this.language, required this.plan, required this.finalAnswer, required this.status});
+  const TaskRun({required this.id, required this.instruction, required this.language, required this.plan, required this.finalAnswer, required this.status, this.imageBase64, this.imageKind});
 
   factory TaskRun.fromJson(Map<String, dynamic> json) {
     final List<dynamic> plan = json['plan'] as List<dynamic>? ?? const <dynamic>[];
@@ -1042,6 +1066,8 @@ class TaskRun {
   final List<Map<String, dynamic>> plan;
   final String finalAnswer;
   final String status;
+  final String? imageBase64;
+  final String? imageKind;
 
   /// Short one-line summary of each step, e.g. "✓ video_search: done".
   List<String> get stepLines => plan

@@ -6,6 +6,7 @@ class ChatMessage {
     this.isVoice = false,
     this.steps = const <String>[],
     this.imageBase64,
+    this.attachmentName,
   });
 
   final String text;
@@ -23,4 +24,7 @@ class ChatMessage {
   /// Locally generated image (flowchart / poster PNG, base64) shown
   /// inside the chat bubble when the user asks for an image or flowchart.
   final String? imageBase64;
+
+  /// Attached file name shown in the bubble, when the user attached one.
+  final String? attachmentName;
 }
