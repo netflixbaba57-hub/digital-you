@@ -58,9 +58,9 @@ def test_list_returns_all_five_platforms_in_order():
     r = client.get("/api/integrations")
     assert r.status_code == 200, r.text
     items = r.json()["integrations"]
-    assert [i["platform"] for i in items] == PLATFORM_IDS
+    assert [i["platform"] for i in items] == PLATFORM_IDS + ["snapchat"]  # v1.3.0 note card
     assert PLATFORM_IDS == ["whatsapp", "telegram", "gmail", "messenger", "instagram"]
-    for item in items:
+    for item in items[:5]:
         assert item["display_name"]
         assert item["api_name"]
         assert item["description"]

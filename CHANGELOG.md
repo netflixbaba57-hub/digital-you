@@ -1,3 +1,9 @@
+## v1.3.0 — Apps linking + AI providers (2026-12-15)
+- Apps screen: WhatsApp Business, Telegram Bot, Gmail, Messenger, Instagram har app ki Roman Urdu step-by-step guide, token/ID fields, Save + Test connection + Disconnect; WhatsApp test message bhejna. Credentials per-user backend par Fernet-encrypted, API me sirf masked (****1234) wapas. Snapchat note: personal chat API nahi hai.
+- Muse / AI Providers page: imaandari se likha hai Muse/Meta login ya tokens is app me nahi lag sakte (koi API nahi, terms/security) — muse.ai kholne ka button. Apni Anthropic Claude / OpenAI / Google Gemini API key dalo (masked, encrypted), test karo, chat provider select karo; provider fail ho to local Ollama fallback note ke sath. Token usage chat response me.
+- Backend: `POST/DELETE /api/integrations/{app}`, `POST /api/integrations/whatsapp/send-test`, `GET/POST/DELETE /api/ai-providers`, select/test endpoints.
+- App version 1.3.0+5 (backend 1.1.0).
+
 ## v1.2.1 — Chat image/diagram fix + attachments (2026-12-15)
 - Backend: image/diagram detection broadened (Roman Urdu + English, any word order): "network diagram banao", "image create karo", "topology design karo", "poster generate karo" sab chalte hain; bare network diagram default nodes (Internet -> MikroTik -> pfSense -> Switch -> Wi-Fi AP -> Users/PCs) ke sath banta hai, named devices parse hote hain. Multi-step task mode me bhi image/diagram request image return karti hai (pehle sirf text aata tha).
 - Backend: `POST/GET/DELETE /api/attachments` — har tarah ki file attach (image/pdf/docx/xlsx/pptx/txt/csv/json/zip/...), 25 MB max, per-user scoped storage, safe filename/path-traversal guard, text extraction (txt/md/csv/json/log, PDF via pypdf, docx/xlsx/pptx/zip via stdlib), kuch execute nahi hota. Chat `attachment_ids` ke sath extracted content LLM context me jata hai.

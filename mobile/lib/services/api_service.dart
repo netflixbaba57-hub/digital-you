@@ -199,6 +199,10 @@ class IntegrationStatus {
     this.canDo = const <String>[],
     this.cannotDo = const <String>[],
     this.requires = const <String>[],
+    this.fields = const <Map<String, dynamic>>[],
+    this.values = const <String, dynamic>{},
+    this.guide = const <String>[],
+    this.unavailable = false,
   });
 
   factory IntegrationStatus.fromJson(Map<String, dynamic> json) => IntegrationStatus(
@@ -212,6 +216,10 @@ class IntegrationStatus {
         canDo: (json['can_do'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
         cannotDo: (json['cannot_do'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
         requires: (json['requires'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
+        fields: (json['fields'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => Map<String, dynamic>.from(e as Map)).toList(),
+        values: Map<String, dynamic>.from(json['values'] as Map? ?? const <String, dynamic>{}),
+        guide: (json['guide'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
+        unavailable: json['unavailable'] as bool? ?? false,
       );
 
   final String platform;
@@ -224,6 +232,10 @@ class IntegrationStatus {
   final List<String> canDo;
   final List<String> cannotDo;
   final List<String> requires;
+  final List<Map<String, dynamic>> fields;
+  final Map<String, dynamic> values;
+  final List<String> guide;
+  final bool unavailable;
 
   String get stateLabel => !configured ? 'Not configured' : (sendingEnabled ? 'Configured • sending on' : 'Configured • draft only');
 }
@@ -815,6 +827,55 @@ class ApiService {
     final http.Response r = await http.post(_uri('/api/integrations/$platform/test'), headers: _authHeaders).timeout(const Duration(seconds: 15));
     if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> saveIntegration(String platform, Map<String, String> fields) async {
+    final http.Response r = await http.post(_uri('/api/integrations/$platform'), headers: _headers,
+        body: jsonEncode(<String, dynamic>{'fields': fields})).timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<void> deleteIntegration(String platform) async {
+    final http.Response r = await http.delete(_uri('/api/integrations/$platform'), headers: _authHeaders).timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+  }
+
+  Future<Map<String, dynamic>> whatsappSendTest(String to, String message) async {
+    final http.Response r = await http.post(_uri('/api/integrations/whatsapp/send-test'), headers: _headers,
+        body: jsonEncode(<String, dynamic>{'to': to, 'message': message})).timeout(const Duration(seconds: 30));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> getAiProviders() async {
+    final http.Response r = await http.get(_uri('/api/ai-providers'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> saveAiProvider(String provider, String apiKey, String model) async {
+    final http.Response r = await http.post(_uri('/api/ai-providers/$provider'), headers: _headers,
+        body: jsonEncode(<String, dynamic>{'api_key': apiKey, 'model': model})).timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> testAiProvider(String provider) async {
+    final http.Response r = await http.post(_uri('/api/ai-providers/$provider/test'), headers: _authHeaders).timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<void> deleteAiProvider(String provider) async {
+    final http.Response r = await http.delete(_uri('/api/ai-providers/$provider'), headers: _authHeaders).timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+  }
+
+  Future<void> selectAiProvider(String provider) async {
+    final http.Response r = await http.post(_uri('/api/ai-providers/select'), headers: _headers,
+        body: jsonEncode(<String, dynamic>{'provider': provider})).timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
   }
 
   Future<IntegrationDraft> draftIntegrationReply(String platform, String incomingMessage, {String? sender}) async {

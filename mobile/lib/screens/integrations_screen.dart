@@ -1,16 +1,15 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_service.dart';
+import 'ai_providers_screen.dart';
 
-/// Connected apps — Phase 7 (real screen).
+/// Link your apps — v1.3.0.
 ///
-/// Official APIs only: WhatsApp Business Cloud, Telegram Bot, Gmail
-/// OAuth, Messenger Platform, Instagram Messaging. The backend reports
-/// each platform as configured / not configured; this screen never
-/// holds a token or secret. Drafts only in this phase — the "Draft a
-/// reply" box asks the local brain for a suggested reply and clearly
-/// says nothing was sent. Snapchat has no approved personal-chat API,
-/// so it is shown as investigated / not available, not as a connector.
+/// Simple, easy English only on this screen. The user pastes their own
+/// keys/tokens here; the backend stores them encrypted and only ever
+/// sends back a masked value (****1234). Snapchat cannot be linked:
+/// it has no approved API for personal chats.
 class IntegrationsScreen extends StatefulWidget {
   const IntegrationsScreen({super.key});
 
@@ -20,16 +19,73 @@ class IntegrationsScreen extends StatefulWidget {
 
 class _IntegrationsScreenState extends State<IntegrationsScreen> {
   final ApiService _api = ApiService();
-  List<IntegrationStatus> _platforms = <IntegrationStatus>[];
-  List<IntegrationAuditEntry> _audit = <IntegrationAuditEntry>[];
+  List<IntegrationStatus> _apps = <IntegrationStatus>[];
   bool _loading = true;
   String? _error;
-  String? _expanded;
-  String? _testResult;
-  IntegrationDraft? _draft;
-  bool _drafting = false;
-  final TextEditingController _incomingController = TextEditingController();
-  String _draftPlatform = 'telegram';
+
+  /// platform -> field key -> controller. Controllers stay across
+  /// reloads so an open tile and typed text are not lost; after Save
+  /// or Remove that app's fields are cleared (the saved value shows
+  /// as a masked hint).
+  final Map<String, Map<String, TextEditingController>> _controllers =
+      <String, Map<String, TextEditingController>>{};
+  final Map<String, bool> _showSecret = <String, bool>{};
+  String? _busy; // "platform:action" currently running
+  final Map<String, String> _result = <String, String>{};
+
+  final TextEditingController _waTo = TextEditingController();
+  final TextEditingController _waMessage =
+      TextEditingController(text: 'Hello! This is a test message from Digital You.');
+
+  static const Map<String, IconData> _icons = <String, IconData>{
+    'whatsapp': Icons.chat_outlined,
+    'telegram': Icons.send_outlined,
+    'gmail': Icons.mail_outline,
+    'messenger': Icons.forum_outlined,
+    'instagram': Icons.camera_alt_outlined,
+    'snapchat': Icons.block_outlined,
+  };
+
+  /// Short, simple steps. Shown instead of the backend guide text so
+  /// this screen stays in easy English.
+  static const Map<String, List<String>> _guides = <String, List<String>>{
+    'whatsapp': <String>[
+      'Open developers.facebook.com and make a Meta developer account.',
+      'Tap Create App. Choose Business.',
+      'Add WhatsApp to the app. Add and verify your business number.',
+      'Open WhatsApp, then API Setup. Copy the Phone Number ID and the Access Token.',
+      'Paste them below. Tap Save, then Test.',
+      'This is for a business number only. A personal WhatsApp account cannot be linked.',
+    ],
+    'telegram': <String>[
+      'Open Telegram. Search for @BotFather.',
+      'Send /newbot. Give your bot a name.',
+      'BotFather will give you a token. Copy it.',
+      'Paste it below. Tap Save, then Test.',
+    ],
+    'gmail': <String>[
+      'Open console.cloud.google.com. Make a project. Turn on the Gmail API.',
+      'Open APIs & Services, then Credentials. Make an OAuth Client ID (Desktop app).',
+      'Open developers.google.com/oauthplayground. Add your Client ID and Secret, allow Gmail, and copy the Refresh Token.',
+      'Paste all three below. Tap Save, then Test.',
+      'Never type your Gmail password here.',
+    ],
+    'messenger': <String>[
+      'Open developers.facebook.com and make an app. Add Messenger.',
+      'Link your Facebook Page. Make a Page Access Token.',
+      'Paste the Page ID and token below. Tap Save, then Test.',
+      'This works for a Facebook Page only, not a personal account.',
+    ],
+    'instagram': <String>[
+      'Make your Instagram account Business or Creator. Link it to a Facebook Page.',
+      'Open developers.facebook.com and make an app. Add Instagram and make a token.',
+      'Paste the Account ID and token below. Tap Save, then Test.',
+    ],
+    'snapchat': <String>[
+      'Snapchat does not let other apps read or send personal chats.',
+      'So Snapchat cannot be linked here.',
+    ],
+  };
 
   @override
   void initState() {
@@ -39,7 +95,13 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
 
   @override
   void dispose() {
-    _incomingController.dispose();
+    for (final Map<String, TextEditingController> perApp in _controllers.values) {
+      for (final TextEditingController c in perApp.values) {
+        c.dispose();
+      }
+    }
+    _waTo.dispose();
+    _waMessage.dispose();
     super.dispose();
   }
 
@@ -49,56 +111,147 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
       _error = null;
     });
     try {
-      final List<IntegrationStatus> platforms = await _api.listIntegrations();
-      final List<IntegrationAuditEntry> audit = await _api.listIntegrationAudit();
+      final List<IntegrationStatus> apps = await _api.listIntegrations();
       if (!mounted) return;
+      for (final IntegrationStatus app in apps) {
+        final Map<String, TextEditingController> perApp =
+            _controllers.putIfAbsent(app.platform, () => <String, TextEditingController>{});
+        for (final Map<String, dynamic> field in app.fields) {
+          perApp.putIfAbsent(field['key'].toString(), () => TextEditingController());
+        }
+      }
       setState(() {
-        _platforms = platforms;
-        _audit = audit;
+        _apps = apps;
         _loading = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = 'Could not reach the backend: $e';
+        _error = 'Could not reach the server. Check your internet and try again.';
         _loading = false;
       });
     }
   }
 
-  Future<void> _test(String platform) async {
-    try {
-      final Map<String, dynamic> result = await _api.testIntegration(platform);
-      if (!mounted) return;
-      setState(() {
-        _testResult = '${result['status']}: ${result['message']}';
-      });
-      await _load();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _testResult = 'Test failed: $e');
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _openUrl(String url) async {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null || url.isEmpty) return;
+    final bool ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok) _snack('Could not open the link.');
+  }
+
+  void _clearFields(String platform) {
+    final Map<String, TextEditingController>? perApp = _controllers[platform];
+    if (perApp == null) return;
+    for (final TextEditingController c in perApp.values) {
+      c.clear();
     }
   }
 
-  Future<void> _createDraft() async {
-    final String text = _incomingController.text.trim();
-    if (text.isEmpty) return;
-    setState(() {
-      _drafting = true;
-      _draft = null;
-    });
+  Future<void> _save(IntegrationStatus app) async {
+    final Map<String, String> fields = <String, String>{};
+    for (final Map<String, dynamic> field in app.fields) {
+      final String key = field['key'].toString();
+      final String label = field['label']?.toString() ?? key;
+      final String value = _controllers[app.platform]?[key]?.text.trim() ?? '';
+      fields[key] = value;
+      // The backend needs every required field, and a saved secret is
+      // never sent back (only a masked hint) — so to save again, the
+      // user must paste the secret again.
+      if (value.isEmpty && !label.toLowerCase().contains('optional')) {
+        _snack('Please fill in $label. A saved key is hidden, so paste it again to save.');
+        return;
+      }
+    }
+    setState(() => _busy = '${app.platform}:save');
     try {
-      final IntegrationDraft draft = await _api.draftIntegrationReply(_draftPlatform, text);
+      await _api.saveIntegration(app.platform, fields);
+      _clearFields(app.platform);
       if (!mounted) return;
-      setState(() {
-        _draft = draft;
-        _drafting = false;
-      });
+      setState(() => _result[app.platform] = 'Saved. Now tap Test.');
+      _snack('${app.displayName} saved.');
       await _load();
-    } catch (e) {
+    } catch (_) {
+      _snack('Could not save. Check the values and try again.');
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _test(IntegrationStatus app) async {
+    setState(() => _busy = '${app.platform}:test');
+    try {
+      final Map<String, dynamic> result = await _api.testIntegration(app.platform);
       if (!mounted) return;
-      setState(() => _drafting = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Draft failed: $e')));
+      final bool reachable = result['reachable'] as bool? ?? false;
+      setState(() {
+        _result[app.platform] = reachable
+            ? '✅ Connected. It works.'
+            : '⚠️ Not working yet. ${result['message'] ?? ''}';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _result[app.platform] = '⚠️ Test failed. Check your internet and try again.');
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _disconnect(IntegrationStatus app) async {
+    final bool? confirm = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: Text('Remove ${app.displayName}?'),
+        content: const Text('Your saved key will be deleted from the server. You can add it again later.'),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('No')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Yes, remove')),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    setState(() => _busy = '${app.platform}:delete');
+    try {
+      await _api.deleteIntegration(app.platform);
+      _clearFields(app.platform);
+      if (!mounted) return;
+      setState(() => _result[app.platform] = 'Removed. Not connected now.');
+      _snack('${app.displayName} removed.');
+      await _load();
+    } catch (_) {
+      _snack('Could not remove. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _sendWhatsAppTest() async {
+    final String to = _waTo.text.trim();
+    final String message = _waMessage.text.trim();
+    if (to.isEmpty || message.isEmpty) {
+      _snack('Type a number and a message. Start the number with the country code, like 923001234567.');
+      return;
+    }
+    setState(() => _busy = 'whatsapp:send-test');
+    try {
+      final Map<String, dynamic> result = await _api.whatsappSendTest(to, message);
+      if (!mounted) return;
+      final bool sent = result['sent'] as bool? ?? false;
+      setState(() {
+        _result['whatsapp'] = sent
+            ? '✅ Test message sent.'
+            : '⚠️ Message not sent. ${result['message'] ?? ''}';
+      });
+      _snack(sent ? 'Test message sent.' : 'Message not sent. See the note below.');
+    } catch (_) {
+      _snack('Could not send. Check the number and try again.');
+    } finally {
+      if (mounted) setState(() => _busy = null);
     }
   }
 
@@ -106,138 +259,211 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Connected apps'),
-        actions: <Widget>[IconButton(icon: const Icon(Icons.refresh), onPressed: _load)],
+        title: const Text('Link your apps'),
+        actions: <Widget>[
+          IconButton(icon: const Icon(Icons.refresh), tooltip: 'Reload', onPressed: _loading ? null : _load),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: <Widget>[
-                    const Text(
-                      'Official APIs only. Each platform needs your own developer '
-                      'account and approval — personal WhatsApp / Facebook / '
-                      'Instagram accounts cannot be automated. Sending is off by '
-                      'default; this screen only drafts replies.',
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: const Text('Try again')),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    ..._platforms.map((IntegrationStatus p) => _platformCard(p)),
-                    _snapchatNote(),
-                    const SizedBox(height: 16),
-                    const Text('Draft a reply', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    DropdownButton<String>(
-                      value: _draftPlatform,
-                      isExpanded: true,
-                      items: _platforms.map((IntegrationStatus p) => DropdownMenuItem<String>(value: p.platform, child: Text(p.displayName))).toList(),
-                      onChanged: (String? v) => setState(() => _draftPlatform = v ?? 'telegram'),
-                    ),
-                    TextField(
-                      controller: _incomingController,
-                      decoration: const InputDecoration(labelText: 'Incoming message (paste it here)', border: OutlineInputBorder()),
-                      maxLines: 3,
-                    ),
-                    const SizedBox(height: 8),
-                    ElevatedButton.icon(
-                      onPressed: _drafting ? null : _createDraft,
-                      icon: const Icon(Icons.edit_note_outlined),
-                      label: Text(_drafting ? 'Drafting…' : 'Draft a reply (sends nothing)'),
-                    ),
-                    if (_draft != null) ...<Widget>[
+                  ),
+                )
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: <Widget>[
+                      _aiCard(),
+                      const SizedBox(height: 8),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                        child: Text(
+                          'Tap an app. Follow the steps. Paste your key, then tap Save and Test. '
+                          'Your key stays safe on your own server. Here you only see the last 4 letters.',
+                        ),
+                      ),
+                      ..._apps.map(_appCard),
                       const SizedBox(height: 12),
-                      Card(
-                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              const Text('Suggested reply — DRAFT ONLY, nothing was sent', style: TextStyle(fontWeight: FontWeight.bold)),
-                              const SizedBox(height: 6),
-                              Text(_draft!.draft),
-                              const SizedBox(height: 6),
-                              Text('intent: ${_draft!.intent} • ${_draft!.source}', style: const TextStyle(fontSize: 12)),
-                              Text(_draft!.note, style: const TextStyle(fontSize: 12)),
-                            ],
-                          ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          'Note: a personal WhatsApp, Messenger or Instagram account cannot be linked. '
+                          'Only business accounts work. Never type your password here. Only paste a key or token.',
+                          style: TextStyle(fontSize: 12),
                         ),
                       ),
                     ],
-                    if (_testResult != null) ...<Widget>[
-                      const SizedBox(height: 12),
-                      Text(_testResult!, style: const TextStyle(fontStyle: FontStyle.italic)),
-                    ],
-                    const SizedBox(height: 16),
-                    const Text('Audit log', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                    const Text('Every test / draft / send attempt. No message bodies are stored.', style: TextStyle(fontSize: 12)),
-                    const SizedBox(height: 8),
-                    if (_audit.isEmpty)
-                      const Text('No integration activity yet.')
-                    else
-                      ..._audit.take(20).map(
-                            (IntegrationAuditEntry e) => ListTile(
-                              leading: const Icon(Icons.history),
-                              title: Text('${e.platform} • ${e.action}'),
-                              subtitle: Text(e.detail ?? e.status),
-                              trailing: Text(e.status, style: const TextStyle(fontSize: 12)),
-                            ),
-                          ),
-                  ],
+                  ),
                 ),
     );
   }
 
-  Widget _platformCard(IntegrationStatus p) {
-    final bool open = _expanded == p.platform;
+  Widget _aiCard() {
     return Card(
-      child: Column(
+      child: ListTile(
+        leading: const Icon(Icons.smart_toy_outlined),
+        title: const Text('Muse / AI'),
+        subtitle: const Text('Choose which AI answers your chats.'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (BuildContext context) => const AiProvidersScreen()),
+        ),
+      ),
+    );
+  }
+
+  Widget _appCard(IntegrationStatus app) {
+    final bool unavailable = app.unavailable || app.platform == 'snapchat';
+    final String status = unavailable
+        ? 'Cannot be linked'
+        : app.configured
+            ? '✅ Connected'
+            : 'Not connected';
+    final List<String> guide = _guides[app.platform] ?? app.guide;
+    return Card(
+      child: ExpansionTile(
+        key: PageStorageKey<String>('app-${app.platform}'),
+        leading: Icon(_icons[app.platform] ?? Icons.hub_outlined),
+        title: Text(app.displayName.isEmpty ? app.platform : app.displayName),
+        subtitle: Text(status),
+        trailing: Chip(
+          label: Text(unavailable ? 'Cannot link' : (app.configured ? 'Connected' : 'Not connected')),
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          ListTile(
-            leading: const Icon(Icons.hub_outlined),
-            title: Text(p.displayName),
-            subtitle: Text('${p.apiName} • ${p.stateLabel}'),
-            trailing: Chip(label: Text(p.configured ? 'Ready' : 'Setup needed')),
-            onTap: () => setState(() => _expanded = open ? null : p.platform),
-          ),
-          if (open)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(p.description),
-                  const SizedBox(height: 8),
-                  const Text('Can do:', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ...p.canDo.map((String s) => Text('• $s')),
-                  const SizedBox(height: 6),
-                  const Text('Cannot do:', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ...p.cannotDo.map((String s) => Text('• $s')),
-                  const SizedBox(height: 6),
-                  Text('Needs in backend/.env: ${p.requires.join(', ')}'),
-                  Text('Setup guide: ${p.setupUrl}'),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: () => _test(p.platform),
-                    icon: const Icon(Icons.wifi_tethering_outlined),
-                    label: const Text('Test connection (sends nothing)'),
-                  ),
-                ],
+          if (guide.isNotEmpty) ...<Widget>[
+            const Text('How to connect:', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            for (int i = 0; i < guide.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('${i + 1}. ${guide[i]}'),
+              ),
+            const SizedBox(height: 4),
+          ],
+          if (app.setupUrl.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _openUrl(app.setupUrl),
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: const Text('Open help page'),
               ),
             ),
+          if (!unavailable) ...<Widget>[
+            const SizedBox(height: 8),
+            for (final Map<String, dynamic> field in app.fields) _field(app, field),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                FilledButton.icon(
+                  onPressed: _busy != null ? null : () => _save(app),
+                  icon: _busy == '${app.platform}:save'
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.save_outlined),
+                  label: const Text('Save'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy != null ? null : () => _test(app),
+                  icon: _busy == '${app.platform}:test'
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.wifi_tethering_outlined),
+                  label: const Text('Test'),
+                ),
+                if (app.configured)
+                  OutlinedButton.icon(
+                    onPressed: _busy != null ? null : () => _disconnect(app),
+                    icon: const Icon(Icons.link_off_outlined),
+                    label: const Text('Remove'),
+                  ),
+              ],
+            ),
+          ],
+          if (_result[app.platform] != null) ...<Widget>[
+            const SizedBox(height: 10),
+            Text(_result[app.platform]!, style: const TextStyle(fontStyle: FontStyle.italic)),
+          ],
+          if (app.platform == 'whatsapp' && app.configured && !unavailable) ...<Widget>[
+            const Divider(height: 32),
+            const Text('Send a test message', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            const Text(
+              'Send a test message to your own number. WhatsApp may only allow a ready-made template first, '
+              'or a free reply within 24 hours after the person messages you.',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _waTo,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'Number (with country code)',
+                hintText: '923001234567',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _waMessage,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Message', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _busy != null ? null : _sendWhatsAppTest,
+              icon: _busy == 'whatsapp:send-test'
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.send_outlined),
+              label: const Text('Send test'),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _snapchatNote() {
-    return const Card(
-      child: ListTile(
-        leading: Icon(Icons.block_outlined),
-        title: Text('Snapchat'),
-        subtitle: Text('Investigated — no approved personal-chat API. Snapchat personal-chat automation is not available through any supported integration, so there is no Snapchat connector.'),
-        trailing: Chip(label: Text('Not available')),
+  Widget _field(IntegrationStatus app, Map<String, dynamic> field) {
+    final String key = field['key'].toString();
+    final String label = field['label']?.toString() ?? key;
+    final bool secret = field['secret'] as bool? ?? false;
+    final String saved = app.values[key]?.toString() ?? '';
+    final String showKey = '${app.platform}:$key';
+    final bool show = _showSecret[showKey] ?? false;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: _controllers[app.platform]?[key],
+        obscureText: secret && !show,
+        autocorrect: false,
+        enableSuggestions: false,
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: saved.isEmpty ? null : 'Saved: $saved',
+          helperText: saved.isEmpty ? null : 'Paste it again if you want to save changes.',
+          border: const OutlineInputBorder(),
+          suffixIcon: secret
+              ? IconButton(
+                  icon: Icon(show ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                  tooltip: show ? 'Hide' : 'Show',
+                  onPressed: () => setState(() => _showSecret[showKey] = !show),
+                )
+              : null,
+        ),
       ),
     );
   }

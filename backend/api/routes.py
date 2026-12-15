@@ -159,6 +159,7 @@ from services.tasks import (
 )
 from services.image_gen import detect_image_request, generate_image, image_available
 from services import attachments as attachments_svc
+from services import linked as linked_svc
 from services.auth_users import current_user_id
 from services.voice import ALLOWED_EXTENSIONS, speak_text, transcribe_file, voice_status
 
@@ -187,6 +188,7 @@ class ChatResponse(BaseModel):
     memory_ids: list[int] = []
     image_base64: str | None = None  # local flowchart/poster PNG, when asked
     image_kind: str | None = None  # "flowchart" or "image"
+    usage: dict | None = None  # AI provider token usage, when returned
 
 
 class MemoryRequest(BaseModel):
@@ -416,7 +418,14 @@ def chat(req: ChatRequest) -> ChatResponse:
         if ctx:
             message = (f"{req.message}\n\nAttached file(s) ka content "
                        f"(isi par jawab do):\n{ctx}")
-    return ChatResponse(**answer(message, history=history))
+    prov = linked_svc.provider_chat(message, history=history)
+    if prov and not prov.get("error"):
+        return ChatResponse(**prov)
+    result = answer(message, history=history)
+    if prov and prov.get("error"):
+        result["reply"] = (f"Note: your AI key did not work ({prov['error']}). "
+                           f"This reply is from local Ollama.\n\n" + result["reply"])
+    return ChatResponse(**result)
 
 
 @router.get("/memory")
@@ -728,7 +737,96 @@ def get_integrations() -> dict:
     """Status of all five platforms — configured or not, what each
     official API can and cannot do, and what to set in .env. No
     secrets are ever returned here."""
-    return {"integrations": list_statuses()}
+    env = {i["platform"]: i for i in list_statuses()}
+    merged = []
+    for item in linked_svc.list_apps():
+        base = env.get(item["platform"], {})
+        merged.append({"api_name": "", "description": "", "can_do": [], "cannot_do": [], "requires": [], "sending_enabled": False, **base, **item,
+                       "configured": item["configured"] or base.get("configured", False),
+                       "source": "app" if item["configured"] else ("env" if base.get("configured") else "none")})
+    return {"integrations": merged}
+
+
+class IntegrationSaveRequest(BaseModel):
+    fields: dict = {}
+
+
+class WhatsAppTestSendRequest(BaseModel):
+    to: str = Field(min_length=5, max_length=20)
+    message: str = Field(default="Digital You test message", max_length=1000)
+
+
+@router.post("/integrations/{platform}")
+def save_integration(platform: str, req: IntegrationSaveRequest) -> dict:
+    try:
+        result = linked_svc.save_app(platform, req.fields)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    log_audit(platform, "save", "saved")
+    return result
+
+
+@router.delete("/integrations/{platform}")
+def delete_integration(platform: str) -> dict:
+    if platform not in linked_svc.APPS:
+        raise HTTPException(status_code=404, detail=f"unknown platform {platform!r}")
+    deleted = linked_svc.delete_app(platform)
+    log_audit(platform, "disconnect", "deleted" if deleted else "not_configured")
+    return {"platform": platform, "disconnected": deleted}
+
+
+@router.post("/integrations/whatsapp/send-test")
+def whatsapp_send_test(req: WhatsAppTestSendRequest) -> dict:
+    try:
+        result = linked_svc.whatsapp_send_test(req.to, req.message)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    log_audit("whatsapp", "send_test", "sent" if result["sent"] else "failed")
+    return result
+
+
+class AiProviderSaveRequest(BaseModel):
+    api_key: str = Field(min_length=1, max_length=500)
+    model: str | None = None
+
+
+class AiProviderSelectRequest(BaseModel):
+    provider: str
+
+
+@router.get("/ai-providers")
+def get_ai_providers() -> dict:
+    return linked_svc.list_providers()
+
+
+@router.post("/ai-providers/select")
+def select_ai_provider(req: AiProviderSelectRequest) -> dict:
+    try:
+        return {"selected": linked_svc.select_provider(req.provider)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/ai-providers/{provider}")
+def save_ai_provider(provider: str, req: AiProviderSaveRequest) -> dict:
+    try:
+        return linked_svc.save_provider(provider, req.api_key, req.model)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.delete("/ai-providers/{provider}")
+def delete_ai_provider(provider: str) -> dict:
+    if provider not in linked_svc.PROVIDERS:
+        raise HTTPException(status_code=404, detail=f"unknown provider {provider!r}")
+    return {"provider": provider, "deleted": linked_svc.delete_provider(provider)}
+
+
+@router.post("/ai-providers/{provider}/test")
+def test_ai_provider(provider: str) -> dict:
+    if provider not in linked_svc.PROVIDERS:
+        raise HTTPException(status_code=404, detail=f"unknown provider {provider!r}")
+    return linked_svc.test_provider(provider)
 
 
 @router.get("/integrations/audit")
@@ -743,8 +841,11 @@ def test_integration(platform: str) -> dict:
     """Dry-run connectivity check for one platform. Never sends a
     message. Unconfigured platforms answer honestly with
     ``status: "not_configured"`` (HTTP 200) instead of failing."""
-    connector = _integration_or_404(platform)
-    result = connector.test_connection()
+    if platform in linked_svc.APPS and linked_svc.get_app_creds(platform):
+        result = linked_svc.test_app(platform)
+    else:
+        connector = _integration_or_404(platform)
+        result = connector.test_connection()
     log_audit(platform, "test", result.get("status", "unknown"))
     return result
 
