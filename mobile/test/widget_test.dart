@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   imageViewerTests();
   quickActionTests();
+  drawerTests();
   testWidgets('Fresh install shows login page with server list', (WidgetTester tester) async {
     // The app reads the biometric-lock flag from SharedPreferences on
     // startup; without mock values that call never completes in a
@@ -82,3 +83,31 @@ void quickActionTests() {
     }
   });
 }
+
+void drawerTests() {
+  testWidgets('Chat first: hamburger drawer, no bottom nav, back to chat',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+        const MaterialApp(home: MainShell(onLoggedOut: _noop)));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byIcon(Icons.menu), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    expect(find.text('New chat'), findsWidgets);
+    expect(find.text('My Brain'), findsWidgets); expect(find.text('Hello, Yasir'), findsOneWidget);
+    expect(find.text('Link your apps'), findsOneWidget);
+    await tester.tap(find.text('Dictionary').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Dictionary'), findsWidgets);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.menu), findsOneWidget);
+  });
+}
+
+void _noop() {}

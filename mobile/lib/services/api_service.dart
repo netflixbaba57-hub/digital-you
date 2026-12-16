@@ -30,6 +30,7 @@ class ChatReply {
     this.imageBase64,
     this.imageKind,
     this.remembered = const <String>[],
+    this.conversationId,
   });
 
   factory ChatReply.fromJson(Map<String, dynamic> json) => ChatReply(
@@ -44,6 +45,7 @@ class ChatReply {
         imageBase64: json['image_base64'] as String?,
         imageKind: json['image_kind'] as String?,
         remembered: (json['remembered'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
+        conversationId: (json['conversation_id'] as num?)?.toInt(),
       );
 
   final String reply;
@@ -57,6 +59,7 @@ class ChatReply {
 
   /// Locally generated flowchart/poster PNG (base64), when the user
   /// asked the chat to make an image or flowchart.
+  final int? conversationId;
   final String? imageBase64;
   final String? imageKind;
   final List<String> remembered;
@@ -672,8 +675,8 @@ class ApiService {
         .timeout(const Duration(seconds: 10));
   }
 
-  Future<List<Map<String, String>>> chatHistory() async {
-    final http.Response r = await http.get(_uri('/api/chat/history?limit=100'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+  Future<List<Map<String, String>>> chatHistory({int? conversationId}) async {
+    final http.Response r = await http.get(_uri('/api/chat/history?limit=100${conversationId == null ? '' : '&conversation_id=$conversationId'}'), headers: _authHeaders).timeout(const Duration(seconds: 10));
     if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['history'] as List<dynamic>? ?? <dynamic>[];
     return items.map((dynamic e) {
@@ -682,12 +685,12 @@ class ApiService {
     }).toList();
   }
 
-  Future<void> clearChatHistory() async {
-    final http.Response r = await http.delete(_uri('/api/chat/history'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+  Future<void> clearChatHistory({int? conversationId}) async {
+    final http.Response r = await http.delete(_uri('/api/chat/history${conversationId == null ? '' : '?conversation_id=$conversationId'}'), headers: _authHeaders).timeout(const Duration(seconds: 10));
     if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
   }
 
-  Future<ChatReply> sendChat(String message, {List<Map<String, String>>? history, List<String> attachmentIds = const <String>[]}) async {
+  Future<ChatReply> sendChat(String message, {List<Map<String, String>>? history, List<String> attachmentIds = const <String>[], int? conversationId}) async {
     final http.Response r = await http
         .post(
           _uri('/api/chat'),
@@ -696,11 +699,37 @@ class ApiService {
             'message': message,
             if (history != null) 'history': history,
             if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
+            if (conversationId != null) 'conversation_id': conversationId,
           }),
         )
         .timeout(const Duration(seconds: 180));
     if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ChatReply.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  Future<List<Map<String, dynamic>>> listConversations() async {
+    final http.Response r = await http.get(_uri('/api/conversations'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return ((jsonDecode(r.body) as Map<String, dynamic>)['conversations'] as List<dynamic>? ?? <dynamic>[])
+        .map((dynamic e) => e as Map<String, dynamic>).toList();
+  }
+
+  Future<Map<String, dynamic>> createConversation([String title = 'New chat']) async {
+    final http.Response r = await http.post(_uri('/api/conversations'), headers: _headers,
+        body: jsonEncode(<String, dynamic>{'title': title})).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 201) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<void> renameConversation(int id, String title) async {
+    final http.Response r = await http.patch(_uri('/api/conversations/$id'), headers: _headers,
+        body: jsonEncode(<String, dynamic>{'title': title})).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+  }
+
+  Future<void> deleteConversation(int id) async {
+    final http.Response r = await http.delete(_uri('/api/conversations/$id'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
   }
 
   // --- Attachments: har tarah ki file chat me attach karo -------------------

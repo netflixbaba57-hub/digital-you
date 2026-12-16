@@ -1,3 +1,9 @@
+## v1.3.2 — Chat-first + hamburger drawer + multiple chats (2026-12-16)
+- Chat box does everything: help, dictionary meaning, research paper + sources, image/diagram, remember/recall/search memory, My Brain learned, learning on/off, videos list/ask, linked apps status/test, AI provider status, server/tools status, attachments/reminders/documents, owner/name. English + Roman Urdu input, simple English replies. Voice chat uses the same router.
+- UI: bottom navigation removed. Chat is always the main screen, top hamburger drawer holds New chat, My chats, My Brain, Memory, Research, Dictionary, Learn a video, Link your apps, Choose your AI, Responder, Server tools, Settings and servers, Logout. Opening a section pushes a page; Back returns to chat.
+- Multiple chats: separate conversations per work (new/rename/delete/switch in drawer), backend conversation_id scoping for history + summary per conversation; personal memory/brain shared per user, chat context isolated per conversation and per user.
+- App version 1.3.2+7.
+
 ## v1.3.1 — Voice chat, quick actions, video, memory, safe brain (2026-12-16)
 - Voice: one-trip POST /api/voice/chat (audio -> transcript + answer + spoken reply), auto-speak with Voice reply toggle (default on), stop by tapping mic, stage labels, Whisper beam=1 + model preload, Piper preload + spoken-text truncation, corpus fast-path answers without Ollama wait, voice Ollama num_predict limit + short-answer prompt. Home mic also answers and speaks.
 - Quick actions fixed (were empty buttons): Ask/Teach/Learn video/Link apps/Server tools/My Brain navigate to real tabs.

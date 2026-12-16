@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/brain_screen.dart';
 import 'screens/conversation_screen.dart';
 import 'screens/dictionary_screen.dart';
-import 'screens/home_screen.dart';
+import 'screens/ai_providers_screen.dart';
 import 'screens/integrations_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/memory_screen.dart';
@@ -84,9 +84,22 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
       title: 'Digital You',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+        colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFF4285F4), brightness: Brightness.light),
         useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xFFF8F9FA),
+        appBarTheme: const AppBarTheme(
+            backgroundColor: Color(0xFFF8F9FA), elevation: 0, centerTitle: false),
       ),
+      darkTheme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFF4285F4), brightness: Brightness.dark),
+        useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xFF131314),
+        appBarTheme: const AppBarTheme(
+            backgroundColor: Color(0xFF131314), elevation: 0, centerTitle: false),
+      ),
+      themeMode: ThemeMode.system,
       home: _checking
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : _locked
@@ -145,43 +158,199 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
+/// Chat-first shell: chat is always the main screen. Everything else
+/// lives in the top hamburger drawer; opening a section pushes a page
+/// and Back returns to the chat. No bottom navigation.
 class _MainShellState extends State<MainShell> {
-  int _index = 0;
+  final ApiService _api = ApiService();
+  List<Map<String, dynamic>> _chats = <Map<String, dynamic>>[];
+  int? _conversationId;
+  String _chatTitle = 'Digital You';
 
-  List<Widget> get _pages => <Widget>[
-        HomeScreen(onNavigate: (int i) => setState(() => _index = i)),
-        const ConversationScreen(),
-        const MemoryScreen(),
-        const VideoScreen(),
-        const IntegrationsScreen(),
-        const ResponderScreen(),
-        const ToolsScreen(),
-        const BrainScreen(),
-        const ResearchScreen(),
-        const DictionaryScreen(),
-        SettingsScreen(onLoggedOut: widget.onLoggedOut),
-      ];
+  @override
+  void initState() {
+    super.initState();
+    _loadChats();
+  }
+
+  Future<void> _loadChats() async {
+    try {
+      final List<Map<String, dynamic>> chats = await _api.listConversations();
+      if (!mounted) return;
+      setState(() {
+        _chats = chats;
+        if (_conversationId == null && chats.isNotEmpty) {
+          _conversationId = (chats.first['id'] as num).toInt();
+          _chatTitle = chats.first['title'] as String? ?? 'Digital You';
+        }
+      });
+    } catch (_) {
+      // Offline / old backend: single chat still works.
+    }
+  }
+
+  Future<void> _newChat() async {
+    try {
+      final Map<String, dynamic> chat = await _api.createConversation();
+      if (!mounted) return;
+      setState(() {
+        _conversationId = (chat['id'] as num).toInt();
+        _chatTitle = chat['title'] as String? ?? 'New chat';
+      });
+      await _loadChats();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not make a new chat: $e')));
+      }
+    }
+  }
+
+  Future<void> _renameChat(Map<String, dynamic> chat) async {
+    final TextEditingController controller =
+        TextEditingController(text: chat['title'] as String? ?? '');
+    final String? title = await showDialog<String>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('Rename chat'),
+        content: TextField(controller: controller, autofocus: true),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, controller.text.trim()),
+              child: const Text('Save')),
+        ],
+      ),
+    );
+    if (title == null || title.isEmpty) return;
+    await _api.renameConversation((chat['id'] as num).toInt(), title);
+    if (_conversationId == (chat['id'] as num).toInt()) {
+      setState(() => _chatTitle = title);
+    }
+    await _loadChats();
+  }
+
+  Future<void> _deleteChat(Map<String, dynamic> chat) async {
+    final int id = (chat['id'] as num).toInt();
+    await _api.deleteConversation(id);
+    if (_conversationId == id) {
+      setState(() { _conversationId = null; _chatTitle = 'Digital You'; });
+    }
+    await _loadChats();
+  }
+
+  void _open(Widget page) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+
+  Widget _item(IconData icon, String label, Widget page) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(label),
+      onTap: () {
+        Navigator.pop(context); // close drawer
+        _open(page); // Back returns to chat
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(index: _index, children: _pages),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (int i) => setState(() => _index = i),
-        destinations: const <NavigationDestination>[
-          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Chat'),
-          NavigationDestination(icon: Icon(Icons.bookmark_border), selectedIcon: Icon(Icons.bookmark), label: 'Memory'),
-          NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library), label: 'Videos'),
-          NavigationDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: 'Apps'),
-          NavigationDestination(icon: Icon(Icons.mark_email_read_outlined), selectedIcon: Icon(Icons.mark_email_read), label: 'Responder'),
-          NavigationDestination(icon: Icon(Icons.build_outlined), selectedIcon: Icon(Icons.build), label: 'Tools'),
-          NavigationDestination(icon: Icon(Icons.psychology_outlined), selectedIcon: Icon(Icons.psychology), label: 'Brain'),
-          NavigationDestination(icon: Icon(Icons.article_outlined), selectedIcon: Icon(Icons.article), label: 'Research'),
-          NavigationDestination(icon: Icon(Icons.menu_book_outlined), selectedIcon: Icon(Icons.menu_book), label: 'Dictionary'),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
+      appBar: AppBar(
+        title: Text(_chatTitle),
+        actions: <Widget>[
+          IconButton(
+            icon: const Icon(Icons.add_comment_outlined),
+            tooltip: 'New chat',
+            onPressed: _newChat,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: CircleAvatar(
+              radius: 16,
+              child: Text((ApiService.authUsername ?? 'Y')
+                  .substring(0, 1).toUpperCase()),
+            ),
+          ),
         ],
+      ),
+      drawer: Drawer(
+        child: SafeArea(
+          child: ListView(
+            children: <Widget>[
+              ListTile(
+                leading: const Icon(Icons.smart_toy_outlined),
+                title: const Text('Digital You'),
+                subtitle: Text(ApiService.authUsername ?? 'Owner: Yasir'),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.add),
+                title: const Text('New chat'),
+                onTap: () { Navigator.pop(context); _newChat(); },
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Text('My chats', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+              if (_chats.isEmpty)
+                const ListTile(title: Text('No chats yet')),
+              ..._chats.map((Map<String, dynamic> chat) {
+                final int id = (chat['id'] as num).toInt();
+                return ListTile(
+                  leading: const Icon(Icons.chat_bubble_outline),
+                  title: Text(chat['title'] as String? ?? 'Chat',
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  selected: id == _conversationId,
+                  onTap: () {
+                    setState(() {
+                      _conversationId = id;
+                      _chatTitle = chat['title'] as String? ?? 'Digital You';
+                    });
+                    Navigator.pop(context);
+                  },
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (String v) {
+                      if (v == 'rename') _renameChat(chat);
+                      if (v == 'delete') _deleteChat(chat);
+                    },
+                    itemBuilder: (_) => const <PopupMenuEntry<String>>[
+                      PopupMenuItem<String>(value: 'rename', child: Text('Rename')),
+                      PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
+                    ],
+                  ),
+                );
+              }),
+              const Divider(),
+              _item(Icons.psychology_outlined, 'My Brain', const BrainScreen()),
+              _item(Icons.bookmark_border, 'Memory', const MemoryScreen()),
+              _item(Icons.article_outlined, 'Research', const ResearchScreen()),
+              _item(Icons.menu_book_outlined, 'Dictionary', const DictionaryScreen()),
+              _item(Icons.video_library_outlined, 'Learn a video', const VideoScreen()),
+              _item(Icons.hub_outlined, 'Link your apps', const IntegrationsScreen()),
+              _item(Icons.auto_awesome_outlined, 'Choose your AI', const AiProvidersScreen()),
+              _item(Icons.mark_email_read_outlined, 'Responder', const ResponderScreen()),
+              _item(Icons.build_outlined, 'Server tools', const ToolsScreen()),
+              _item(Icons.settings_outlined, 'Settings and servers',
+                  SettingsScreen(onLoggedOut: widget.onLoggedOut)),
+              ListTile(
+                leading: const Icon(Icons.logout),
+                title: const Text('Logout'),
+                onTap: () async {
+                  Navigator.pop(context);
+                  await ApiService().logout();
+                  widget.onLoggedOut();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      body: ConversationScreen(
+        key: ValueKey<int?>(_conversationId),
+        conversationId: _conversationId,
+        embedded: true,
       ),
     );
   }

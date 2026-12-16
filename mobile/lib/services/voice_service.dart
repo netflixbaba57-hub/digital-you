@@ -179,7 +179,7 @@ class VoiceService {
   /// Stop recording and do the whole voice chat in ONE round trip:
   /// audio -> transcript + answer + spoken reply audio.
   /// Returns null when cancelled. Throws VoiceUnavailableException.
-  Future<Map<String, dynamic>?> stopRecordingAndVoiceChat({bool cancelled = false, bool speak = true}) async {
+  Future<Map<String, dynamic>?> stopRecordingAndVoiceChat({bool cancelled = false, bool speak = true, int? conversationId}) async {
     if (!_recording) return null;
     _recording = false;
     final String? path = await _recorder.stop();
@@ -188,7 +188,7 @@ class VoiceService {
     if (!await file.exists() || await file.length() == 0) return null;
     try {
       final http.MultipartRequest req = http.MultipartRequest(
-          'POST', _uri('/api/voice/chat?speak=$speak'))
+          'POST', _uri('/api/voice/chat?speak=$speak${conversationId == null ? '' : '&conversation_id=$conversationId'}'))
         ..files.add(await http.MultipartFile.fromPath('audio', path));
       if (ApiService.authToken != null) {
         req.headers['Authorization'] = 'Bearer ${ApiService.authToken}';

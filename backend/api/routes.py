@@ -166,6 +166,7 @@ from services import conversation as conv_svc
 from services import brain_profile as brain_svc
 from services import research as research_svc
 from services import dictionary as dict_svc
+from services import chat_router
 
 router = APIRouter()
 
@@ -179,6 +180,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     history: list[HistoryTurn] | None = None
     attachment_ids: list[str] = []  # uploaded via POST /api/attachments
+    conversation_id: int | None = None
 
 
 class ChatResponse(BaseModel):
@@ -194,6 +196,7 @@ class ChatResponse(BaseModel):
     image_kind: str | None = None  # "flowchart" or "image"
     usage: dict | None = None  # AI provider token usage, when returned
     remembered: list[str] = []  # facts auto-saved from this message
+    conversation_id: int | None = None
 
 
 class MemoryRequest(BaseModel):
@@ -389,60 +392,21 @@ def remove_attachment(att_id: str) -> dict:
 
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
-    # Image / flowchart requests are drawn locally and returned inside
-    # the chat reply so the app shows the picture in the conversation.
-    low = req.message.lower().strip()
-    import re as _re
-    _dm = _re.match(r"(?:meaning of|define|what does)\s+([a-zA-Z-]+)", low) or \
-        _re.match(r"([a-zA-Z-]+)\s+(?:ka matlab|meaning)$", low)
-    if _dm:
-        entry = dict_svc.lookup(_dm.group(1))
-        reply = dict_svc.format_answer(entry)
-        conv_svc.save_turn("user", req.message)
-        conv_svc.save_turn("assistant", reply)
-        return ChatResponse(reply=reply, source="dictionary", model="dictionary",
-                            intent="dictionary", tool="dictionary", confidence=1.0)
-    if low.startswith(("research:", "research karo", "research paper", "research on")):
-        topic = req.message.split(":", 1)[-1].strip() if ":" in req.message else req.message
-        topic = topic.replace("research paper banao", "").replace("research karo", "").strip() or req.message
-        result = research_svc.research(topic, depth="deep" if "deep" in low else "quick")
-        research_svc.remember_research(topic, result["sources"])
-        saved = research_svc.save_paper(topic, result["paper_markdown"])
-        reply = (result["paper_markdown"][:3500] +
-                 f"\n\nFull paper saved (#{saved['id']}). Open Research tab to read or share it.")
-        conv_svc.save_turn("user", req.message)
-        conv_svc.save_turn("assistant", reply)
-        return ChatResponse(reply=reply, source="research", model="internet",
-                            intent="research", tool="research", confidence=1.0)
-    kind = detect_image_request(req.message)
-    if kind:
-        result = generate_image(req.message, kind=kind)
-        if result.get("ok"):
-            return ChatResponse(
-                reply=result["reply"],
-                source="local-image",
-                model="pillow",
-                intent="image_generation",
-                tool=kind,
-                confidence=1.0,
-                image_base64=result["image_base64"],
-                image_kind=kind,
-            )
-        return ChatResponse(
-            reply=result.get("error", "Could not make the image."),
-            source="local-image",
-            model="pillow",
-            intent="image_generation",
-            tool=kind,
-            confidence=0.0,
-        )
+    cid = conv_svc.resolve_thread(req.conversation_id)
+    routed = chat_router.route(req.message, status_fn=status)
+    if routed:
+        if routed.pop("clear_chat", False):
+            conv_svc.clear_history(cid)
+            return ChatResponse(**routed, conversation_id=cid)
+        conv_svc.save_turn("user", req.message, cid)
+        conv_svc.save_turn("assistant", routed["reply"], cid)
+        return ChatResponse(**routed, conversation_id=cid)
     remembered = conv_svc.auto_remember(req.message)
     # Persistent history: stored turns win; client history is fallback.
-    history = (
-        [{"role": t.role, "content": t.content} for t in req.history]
-        if req.history else conv_svc.recent_history(limit=20) or None
-    )
-    summary = conv_svc.get_summary()
+    history = ([{"role": t.role, "content": t.content} for t in req.history]
+               if req.history and req.conversation_id is None
+               else conv_svc.recent_history(limit=20, conversation_id=cid) or None)
+    summary = conv_svc.get_summary(cid)
     if summary:
         history = [{"role": "user", "content": f"[Conversation summary] {summary}"}] + (history or [])
     message = req.message
@@ -454,15 +418,16 @@ def chat(req: ChatRequest) -> ChatResponse:
                        f"(answer using this):\n{ctx}")
     prov = linked_svc.provider_chat(message, history=history)
     if prov and not prov.get("error"):
-        conv_svc.save_turn("user", req.message)
-        conv_svc.save_turn("assistant", prov["reply"])
-        return ChatResponse(**{**prov, "remembered": remembered})
+        conv_svc.save_turn("user", req.message, cid)
+        conv_svc.save_turn("assistant", prov["reply"], cid)
+        return ChatResponse(**{**prov, "remembered": remembered, "conversation_id": cid})
     result = answer(message, history=history)
     if result.get("source") == "fallback" and result.get("intent") in ("unknown", "general_chat"):
         brain_svc.log_gap(req.message)
     result["remembered"] = remembered
-    conv_svc.save_turn("user", req.message)
-    conv_svc.save_turn("assistant", result["reply"])
+    conv_svc.save_turn("user", req.message, cid)
+    conv_svc.save_turn("assistant", result["reply"], cid)
+    result["conversation_id"] = cid
     if prov and prov.get("error"):
         result["reply"] = (f"Note: your AI key did not work ({prov['error']}). "
                            f"This reply is from local Ollama.\n\n" + result["reply"])
@@ -528,15 +493,44 @@ def dictionary_lookup(word: str, lang: str = "en") -> dict:
     return dict_svc.lookup(word, lang=lang)
 
 
+class ThreadRequest(BaseModel):
+    title: str = "New chat"
+
+
+@router.get("/conversations")
+def conversations_list() -> dict:
+    return {"conversations": conv_svc.list_threads()}
+
+
+@router.post("/conversations", status_code=201)
+def conversations_create(req: ThreadRequest) -> dict:
+    return conv_svc.create_thread(req.title)
+
+
+@router.patch("/conversations/{conversation_id}")
+def conversations_rename(conversation_id: int, req: ThreadRequest) -> dict:
+    if not conv_svc.rename_thread(conversation_id, req.title):
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"id": conversation_id, "title": req.title}
+
+
+@router.delete("/conversations/{conversation_id}")
+def conversations_delete(conversation_id: int) -> dict:
+    if not conv_svc.delete_thread(conversation_id):
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"deleted": conversation_id}
+
+
 @router.get("/chat/history")
-def chat_history(limit: int = 100) -> dict:
-    return {"history": conv_svc.recent_history(limit=limit),
-            "summary": conv_svc.get_summary()}
+def chat_history(limit: int = 100, conversation_id: int | None = None) -> dict:
+    cid = conv_svc.resolve_thread(conversation_id)
+    return {"history": conv_svc.recent_history(limit=limit, conversation_id=cid),
+            "summary": conv_svc.get_summary(cid), "conversation_id": cid}
 
 
 @router.delete("/chat/history")
-def clear_chat_history() -> dict:
-    return {"deleted": conv_svc.clear_history()}
+def clear_chat_history(conversation_id: int | None = None) -> dict:
+    return {"deleted": conv_svc.clear_history(conversation_id)}
 
 
 @router.get("/memory")
@@ -729,7 +723,7 @@ def speak(req: SpeakRequest) -> Response:
 
 @router.post("/voice/chat")
 def voice_chat(audio: UploadFile = File(...), language: str | None = None,
-               speak: bool = True) -> dict:
+               speak: bool = True, conversation_id: int | None = None) -> dict:
     """One round trip: audio -> transcript -> answer -> spoken reply.
 
     Returns {transcript, language, reply, source, audio_base64 (WAV or
@@ -750,23 +744,30 @@ def voice_chat(audio: UploadFile = File(...), language: str | None = None,
                 "timings_ms": {"transcribe": int((t_transcribe - t0) * 1000),
                                "answer": 0, "tts": 0,
                                "total": int((_time.time() - t0) * 1000)}}
-    kind = detect_image_request(transcript)
-    if kind:
+    cid = conv_svc.resolve_thread(conversation_id)
+    routed = chat_router.route(transcript, status_fn=status)
+    if routed:
+        routed.pop("clear_chat", False)
+        reply, source = routed["reply"], routed["source"]
+        extra = {k: routed[k] for k in ("image_base64", "image_kind", "remembered") if k in routed}
+        remembered = routed.get("remembered", [])
+    elif detect_image_request(transcript):
+        kind = detect_image_request(transcript)
         img = generate_image(transcript, kind=kind)
         reply = img.get("reply", "Image ready.")
         extra = {"image_base64": img.get("image_base64"), "image_kind": kind}
         source = "local-image"
     else:
         remembered = conv_svc.auto_remember(transcript)
-        prov = linked_svc.provider_chat(transcript, history=conv_svc.recent_history(10) or None)
+        prov = linked_svc.provider_chat(transcript, history=conv_svc.recent_history(10, conversation_id=cid) or None)
         if prov and not prov.get("error"):
             reply, source, extra = prov["reply"], prov.get("source", "provider"), {}
         else:
-            ans = answer(transcript, voice=True, history=conv_svc.recent_history(10) or None)
+            ans = answer(transcript, voice=True, history=conv_svc.recent_history(10, conversation_id=cid) or None)
             reply, source, extra = ans["reply"], ans["source"], {
                 "memory_used": ans.get("memory_used"), "memory_ids": ans.get("memory_ids")}
-    conv_svc.save_turn("user", transcript)
-    conv_svc.save_turn("assistant", reply)
+    conv_svc.save_turn("user", transcript, cid)
+    conv_svc.save_turn("assistant", reply, cid)
     t_answer = _time.time()
     audio_b64 = None
     tts_error = None
@@ -779,7 +780,7 @@ def voice_chat(audio: UploadFile = File(...), language: str | None = None,
     t_end = _time.time()
     return {"transcript": transcript, "language": result.get("language"),
             "reply": reply, "source": source, "audio_base64": audio_b64,
-            "tts_error": tts_error, "remembered": locals().get("remembered", []), **extra,
+            "tts_error": tts_error, "remembered": locals().get("remembered", []), "conversation_id": cid, **extra,
             "timings_ms": {"transcribe": int((t_transcribe - t0) * 1000),
                            "answer": int((t_answer - t_transcribe) * 1000),
                            "tts": int((t_end - t_answer) * 1000),

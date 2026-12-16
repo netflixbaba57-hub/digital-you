@@ -17,7 +17,9 @@ import 'image_viewer_screen.dart';
 /// When Whisper/Piper are not installed on the backend, the app shows the
 /// backend's honest message instead of a fake transcript or fake audio.
 class ConversationScreen extends StatefulWidget {
-  const ConversationScreen({super.key});
+  const ConversationScreen({super.key, this.conversationId, this.embedded = false});
+  final int? conversationId;
+  final bool embedded;
 
   @override
   State<ConversationScreen> createState() => _ConversationScreenState();
@@ -49,9 +51,18 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }).catchError((_) {});
   }
 
+  @override
+  void didUpdateWidget(ConversationScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.conversationId != widget.conversationId) {
+      setState(() => _messages.clear());
+      _loadHistory();
+    }
+  }
+
   Future<void> _loadHistory() async {
     try {
-      final List<Map<String, String>> history = await _api.chatHistory();
+      final List<Map<String, String>> history = await _api.chatHistory(conversationId: widget.conversationId);
       if (!mounted || history.isEmpty) return;
       setState(() {
         _messages.clear();
@@ -117,13 +128,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
       } else {
         final reply = await _api.sendChat(
           message,
+          conversationId: widget.conversationId,
           attachmentIds: attIds,
-          history: _messages
-              .map((ChatMessage m) => <String, String>{
-                    'role': m.isUser ? 'user' : 'assistant',
-                    'content': m.text,
-                  })
-              .toList(),
         );
         if (!mounted) return;
         setState(() => _messages.add(ChatMessage(
@@ -188,7 +194,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
       setState(() => _sending = true);
       try {
         final Map<String, dynamic>? res =
-            await _voice.stopRecordingAndVoiceChat(speak: _voiceReply);
+            await _voice.stopRecordingAndVoiceChat(speak: _voiceReply, conversationId: widget.conversationId);
         if (res == null || !mounted) return;
         final String transcript = (res['transcript'] as String? ?? '').trim();
         final String reply = (res['reply'] as String? ?? '').trim();
@@ -263,15 +269,56 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+  Widget _greeting() {
+    const List<(IconData, String, String)> suggestions = <(IconData, String, String)>[
+      (Icons.account_tree_outlined, 'Network diagram', 'network diagram banao'),
+      (Icons.article_outlined, 'Research', 'research: MikroTik queue best practice'),
+      (Icons.menu_book_outlined, 'Dictionary', 'meaning of network'),
+      (Icons.psychology_outlined, 'My Brain', 'what have you learned?'),
+      (Icons.hub_outlined, 'Linked apps', 'linked apps status'),
+      (Icons.help_outline, 'Help', 'help'),
+    ];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+      children: <Widget>[
+        ShaderMask(
+          shaderCallback: (Rect bounds) => const LinearGradient(
+            colors: <Color>[Color(0xFF4285F4), Color(0xFF9B72CB), Color(0xFFD96570)],
+          ).createShader(bounds),
+          child: const Text('Hello, Yasir',
+              style: TextStyle(
+                  fontSize: 40, fontWeight: FontWeight.w500, color: Colors.white)),
+        ),
+        const SizedBox(height: 8),
+        Text('How can I help you today?',
+            style: TextStyle(
+                fontSize: 22,
+                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        const SizedBox(height: 32),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: suggestions
+              .map(((IconData, String, String) item) => ActionChip(
+                    avatar: Icon(item.$1, size: 18),
+                    label: Text(item.$2),
+                    onPressed: () => _send(item.$3),
+                  ))
+              .toList(),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Conversation'), actions: <Widget>[
+      appBar: widget.embedded ? null : AppBar(title: const Text('Conversation'), actions: <Widget>[
         IconButton(
           icon: const Icon(Icons.delete_sweep_outlined),
           tooltip: 'Clear chat history (memories stay)',
           onPressed: () async {
-            await _api.clearChatHistory();
+            await _api.clearChatHistory(conversationId: widget.conversationId);
             if (mounted) setState(() => _messages.clear());
           },
         ),
@@ -292,7 +339,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
         children: <Widget>[
           Expanded(
             child: _messages.isEmpty
-                ? const Center(child: Text('Say hello — type, or tap the mic to talk.'))
+                ? _greeting()
                 : ListView.builder(
                     padding: const EdgeInsets.all(12),
                     itemCount: _messages.length,
@@ -300,10 +347,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
                       final ChatMessage m = _messages[i];
                       return Align(
                         alignment: m.isUser ? Alignment.centerRight : Alignment.centerLeft,
-                        child: Card(
-                          color: m.isUser ? Theme.of(context).colorScheme.primaryContainer : null,
+                        child: Container(
+                          constraints: BoxConstraints(
+                              maxWidth: m.isUser
+                                  ? MediaQuery.of(context).size.width * 0.78
+                                  : MediaQuery.of(context).size.width * 0.96),
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          decoration: m.isUser
+                              ? BoxDecoration(
+                                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(24))
+                              : null,
                           child: Padding(
-                            padding: const EdgeInsets.all(12),
+                            padding: EdgeInsets.symmetric(
+                                horizontal: m.isUser ? 16 : 8, vertical: 10),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
@@ -312,7 +369,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
-                                    Flexible(child: Text(m.text)),
+                                    Flexible(child: Text(m.text, style: const TextStyle(fontSize: 16, height: 1.45))),
                                     if (!m.isUser) ...<Widget>[
                                       const SizedBox(width: 4),
                                       InkWell(
@@ -474,11 +531,17 @@ class _ConversationScreenState extends State<ConversationScreen> {
               ),
             ),
           Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+            child: Container(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(32),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
               children: <Widget>[
                 IconButton(
-                  icon: const Icon(Icons.attach_file),
+                  icon: const Icon(Icons.add),
                   onPressed: (_sending || _uploading) ? null : _attach,
                   tooltip: 'Attach a file (image/pdf/doc/xls/txt/zip...)',
                 ),
@@ -490,13 +553,19 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 Expanded(
                   child: TextField(
                     controller: _controller,
-                    decoration: const InputDecoration(hintText: 'Type a message…', border: OutlineInputBorder()),
+                    decoration: const InputDecoration(
+                      hintText: 'Ask Digital You…',
+                      border: InputBorder.none,
+                    ),
+                    maxLines: 5,
+                    minLines: 1,
                     onSubmitted: (_) => _send(),
                   ),
                 ),
                 const SizedBox(width: 8),
-                IconButton.filled(icon: const Icon(Icons.send), onPressed: _sending ? null : () => _send()),
+                IconButton.filled(icon: const Icon(Icons.arrow_upward), onPressed: _sending ? null : () => _send()),
               ],
+              ),
             ),
           ),
         ],
