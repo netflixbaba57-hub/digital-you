@@ -18,7 +18,10 @@ class _BrainScreenState extends State<BrainScreen> {
   bool _loading = true;
 
   @override
-  void initState() { super.initState(); _load(); }
+  void initState() {
+    super.initState();
+    _load();
+  }
 
   Future<void> _load() async {
     if (mounted && _profile == null) setState(() => _loading = true);
@@ -37,15 +40,19 @@ class _BrainScreenState extends State<BrainScreen> {
 
   Widget _section(String title, List<dynamic> items) {
     if (items.isEmpty) return const SizedBox.shrink();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
-      const SizedBox(height: 16),
-      Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-      ...items.map((dynamic e) => ListTile(
-            dense: true,
-            leading: const Icon(Icons.psychology_outlined, size: 18),
-            title: Text(e.toString()),
-          )),
-    ]);
+    return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const SizedBox(height: 16),
+          Text(title,
+              style:
+                  const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          ...items.map((dynamic e) => ListTile(
+                dense: true,
+                leading: const Icon(Icons.psychology_outlined, size: 18),
+                title: Text(e.toString()),
+              )),
+        ]);
   }
 
   @override
@@ -60,9 +67,10 @@ class _BrainScreenState extends State<BrainScreen> {
           : p == null
               ? const Center(child: Text('Brain profile not available.'))
               : ListView(padding: const EdgeInsets.all(16), children: <Widget>[
-                  Card(child: ListTile(
+                  Card(
+                      child: ListTile(
                     leading: const Icon(Icons.shield_outlined),
-                    title: Text('Owner: ${p['owner'] ?? 'Yasir (loly)'}'),
+                    title: Text('Owner: ${p['owner'] ?? 'You'}'),
                     subtitle: Text(p['safety']?.toString() ?? ''),
                   )),
                   SwitchListTile(
@@ -70,15 +78,19 @@ class _BrainScreenState extends State<BrainScreen> {
                     subtitle: const Text('Learn facts from my chats'),
                     value: p['learning_enabled'] as bool? ?? true,
                     onChanged: (bool v) async {
+                      // Instant: flip now, confirm with the server after.
+                      setState(() => p['learning_enabled'] = v);
                       try {
                         await _api.setBrainLearning(v);
                       } catch (e) {
+                        if (mounted) {
+                          setState(() => p['learning_enabled'] = !v);
+                        }
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Could not change learning: $e')));
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text('Could not change learning: $e')));
                         }
                       }
-                      await _load();
                     },
                   ),
                   _section('What it learned about me',

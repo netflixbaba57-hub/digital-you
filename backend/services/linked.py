@@ -200,7 +200,7 @@ def save_app(app: str, fields: dict) -> dict:
     existing = get_app_creds(app) or {}
     clean = {}
     for f in APPS[app]["fields"]:
-        value = str(fields.get(f["key"], "") or "").strip()
+        value = str(fields.get(f["key"], "") or "").strip()[:2000]
         clean[f["key"]] = value or str(existing.get(f["key"], "") or "")
     labels = {f["key"]: f["label"] for f in APPS[app]["fields"]}
     missing = [labels[k] for k in APPS[app]["required"] if not clean.get(k)]
@@ -303,10 +303,14 @@ def test_app(app: str) -> dict:
             return {"platform": app, "configured": True, "reachable": False,
                     "status": "unavailable", "message": "This app cannot be linked."}
     except Exception as exc:
+        detail = str(exc)
+        for v in creds.values():
+            if v and len(str(v)) > 6:
+                detail = detail.replace(str(v), "***")
         return {"platform": app, "configured": True, "reachable": False,
                 "status": "unreachable",
                 "message": f"Could not connect to {APPS[app]['display_name']}. "
-                           f"Check the server internet and try again. Detail: {exc}"}
+                           f"Check the server internet and try again. Detail: {detail[:200]}"}
     return {"platform": app, "configured": True, "reachable": bool(ok),
             "status": "reachable" if ok else "unreachable", "message": msg}
 
@@ -332,13 +336,17 @@ def save_provider(provider: str, api_key: str, model: str | None = None) -> dict
         if _provider_row(provider):
             return provider_status(provider)  # blank = keep saved key
         raise ValueError("Please paste your API key first, then tap Save.")
+    model_clean = (model or PROVIDERS[provider]["default_model"]).strip()
+    import re as _re
+    if not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}", model_clean):
+        raise ValueError("Model name looks wrong. Use the exact model name from the provider, e.g. gemini-2.0-flash.")
     _ensure_tables()
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO user_ai_providers (user_id, provider, key_enc, model) VALUES (?,?,?,?) "
             "ON CONFLICT(user_id, provider) DO UPDATE SET key_enc=excluded.key_enc, model=excluded.model, updated_at=CURRENT_TIMESTAMP",
             (current_user_id.get(), provider, encrypt_text(api_key.strip()),
-             (model or PROVIDERS[provider]["default_model"]).strip()))
+             model_clean))
     return provider_status(provider)
 
 
@@ -355,7 +363,14 @@ def delete_provider(provider: str) -> bool:
         cur = conn.execute("DELETE FROM user_ai_providers WHERE user_id=? AND provider=?",
                            (current_user_id.get(), provider))
     if selected_provider() == provider:
-        select_provider("ollama")
+        # Direct reset: select_provider("ollama") raises for non-owner
+        # users, which crashed delete after the key was already gone.
+        _ensure_tables()
+        with get_connection() as conn:
+            conn.execute(
+                "INSERT INTO user_ai_settings (user_id, selected_provider)"
+                " VALUES (?, 'ollama') ON CONFLICT(user_id) DO UPDATE"
+                " SET selected_provider='ollama'", (current_user_id.get(),))
     return cur.rowcount > 0
 
 
@@ -429,6 +444,12 @@ def test_provider(provider: str) -> dict:
 
 def provider_chat(message: str, history: list[dict] | None = None) -> dict | None:
     """Selected provider se jawab, warna None (caller Ollama fallback karega)."""
+    from services.brain_profile import safety_refusal
+    refusal = safety_refusal(message)
+    if refusal:
+        return {"reply": refusal, "source": "safety", "model": "guardrail",
+                "intent": "refusal", "tool": None, "confidence": 1.0,
+                "memory_used": False, "memory_ids": []}
     provider = selected_provider()
     if provider == "ollama":
         return None
@@ -436,7 +457,9 @@ def provider_chat(message: str, history: list[dict] | None = None) -> dict | Non
     if not row:
         return None
     key, model = decrypt_text(row[0]), row[1]
+    from services.brain import _current_user_note, _kids_note
     system = ("You are Digital You, owned by Yasir (loly). Simple words. "
+              + _current_user_note() + _kids_note() + " "
               + FORMAT_INSTRUCTIONS)
     turns = [{"role": t["role"], "content": str(t["content"])}
              for t in (history or []) if t.get("role") in ("user", "assistant")][-10:]
@@ -472,4 +495,5 @@ def provider_chat(message: str, history: list[dict] | None = None) -> dict | Non
                 "intent": "general_chat", "tool": None, "confidence": 1.0,
                 "memory_used": False, "memory_ids": [], "usage": usage}
     except Exception as exc:
-        return {"error": f"{PROVIDERS[provider]['display_name']} fail: {exc}"}
+        detail = str(exc).replace(key, "***") if key else str(exc)
+        return {"error": f"{PROVIDERS[provider]['display_name']} fail: {detail[:200]}"}

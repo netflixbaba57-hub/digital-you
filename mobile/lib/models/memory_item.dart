@@ -1,5 +1,12 @@
 class MemoryItem {
-  const MemoryItem({required this.id, required this.category, required this.content, this.source, this.createdAt, this.updatedAt, this.score});
+  const MemoryItem(
+      {required this.id,
+      required this.category,
+      required this.content,
+      this.source,
+      this.createdAt,
+      this.updatedAt,
+      this.score});
 
   factory MemoryItem.fromJson(Map<String, dynamic> json) {
     return MemoryItem(

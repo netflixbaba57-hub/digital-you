@@ -18,14 +18,16 @@ void _size(WidgetTester tester, double w, double h) {
 }
 
 void main() {
-  testWidgets('Input pill at 320px: attach/mic/send fixed 40dp, no overlap, '
-      'multiline safe; camera+wake live in + menu', (WidgetTester tester) async {
+  testWidgets(
+      'Input pill at 320px: attach/mic/send fixed 40dp, no overlap, '
+      'multiline safe; camera+wake live in + menu',
+      (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues(
         <String, Object>{'wake_word_enabled': true});
     _size(tester, 320, 640);
     ApiService.authUsername = 'yasir';
-    await tester.pumpWidget(const MaterialApp(
-        home: ConversationScreen(embedded: true)));
+    await tester.pumpWidget(
+        const MaterialApp(home: ConversationScreen(embedded: true)));
     await tester.pump(const Duration(milliseconds: 300));
 
     Rect rectOf(String key) =>
@@ -69,8 +71,8 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     _size(tester, 800, 2400);
     ApiService.authUsername = 'yasir';
-    await tester.pumpWidget(
-        const MaterialApp(home: MainShell(onLoggedOut: _noop)));
+    await tester
+        .pumpWidget(const MaterialApp(home: MainShell(onLoggedOut: _noop)));
     await tester.pump(const Duration(milliseconds: 300));
     // No floating mic overlapping the send button.
     expect(find.byType(FloatingActionButton), findsNothing);
@@ -131,8 +133,8 @@ void main() {
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     _size(tester, 800, 2400);
-    await tester.pumpWidget(
-        const MaterialApp(home: LoginScreen(onLoggedIn: _noop)));
+    await tester
+        .pumpWidget(const MaterialApp(home: LoginScreen(onLoggedIn: _noop)));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Digital You login'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.visibility));
@@ -197,16 +199,26 @@ void main() {
     await tester.ensureVisible(find.text('Create vault'));
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Create vault'));
-    for (int i = 0; i < 20; i++) { await tester.pump(const Duration(milliseconds: 200)); }
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(seconds: 5)));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.byKey(const ValueKey<String>('vault-search')), findsOneWidget);
     // Add entry.
     await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Site / app'), 'Gmail');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Site / app'), 'Gmail');
     await tester.enterText(find.widgetWithText(TextField, 'Username'), 'yasir');
-    await tester.enterText(find.widgetWithText(TextField, 'Password'), 'secret1');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Password'), 'secret1');
     await tester.tap(find.text('Save'));
-    for (int i = 0; i < 20; i++) { await tester.pump(const Duration(milliseconds: 200)); }
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(seconds: 5)));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.text('Gmail'), findsOneWidget);
     // Search filters.
     await tester.enterText(
@@ -223,12 +235,20 @@ void main() {
     await tester.enterText(
         find.byKey(const ValueKey<String>('vault-master')), 'wrongpass');
     await tester.tap(find.text('Unlock with fingerprint'));
-    for (int i = 0; i < 20; i++) { await tester.pump(const Duration(milliseconds: 200)); }
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(seconds: 5)));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.textContaining('Wrong master password'), findsOneWidget);
     await tester.enterText(
         find.byKey(const ValueKey<String>('vault-master')), 'master123');
     await tester.tap(find.text('Unlock with fingerprint'));
-    for (int i = 0; i < 20; i++) { await tester.pump(const Duration(milliseconds: 200)); }
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(seconds: 5)));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.text('Gmail'), findsOneWidget);
   });
 }

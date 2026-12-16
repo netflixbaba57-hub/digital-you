@@ -55,7 +55,12 @@ class MarkdownText extends StatelessWidget {
         blocks.add(Padding(
           padding: const EdgeInsets.only(top: 14, bottom: 4),
           child: _inline(context, h.group(2)!,
-              size: fontSize + (level == 1 ? 6 : level == 2 ? 3 : 1),
+              size: fontSize +
+                  (level == 1
+                      ? 6
+                      : level == 2
+                          ? 3
+                          : 1),
               weight: FontWeight.w600),
         ));
         i++;
@@ -80,7 +85,9 @@ class MarkdownText extends StatelessWidget {
                   child: Text(b != null ? '•' : '${n!.group(1)}.',
                       style: TextStyle(fontSize: fontSize, height: 1.45)),
                 ),
-                Expanded(child: _inline(context, (b ?? n)!.group(b != null ? 1 : 2)!)),
+                Expanded(
+                    child:
+                        _inline(context, (b ?? n)!.group(b != null ? 1 : 2)!)),
               ],
             ),
           ));
@@ -119,8 +126,9 @@ class MarkdownText extends StatelessWidget {
       .toList();
 
   Widget _table(BuildContext context, List<List<String>> rows) {
-    final int cols = rows.map((List<String> r) => r.length).reduce(
-        (int a, int b) => a > b ? a : b);
+    final int cols = rows
+        .map((List<String> r) => r.length)
+        .reduce((int a, int b) => a > b ? a : b);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: SingleChildScrollView(
@@ -176,8 +184,8 @@ class MarkdownText extends StatelessWidget {
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: code));
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Copied')));
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(const SnackBar(content: Text('Copied')));
                 }
               },
             ),
@@ -185,8 +193,8 @@ class MarkdownText extends StatelessWidget {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: SelectableText(code,
-                style: TextStyle(
-                    fontFamily: 'monospace', fontSize: fontSize - 2)),
+                style:
+                    TextStyle(fontFamily: 'monospace', fontSize: fontSize - 2)),
           ),
         ],
       ),
@@ -247,9 +255,14 @@ class MarkdownText extends StatelessWidget {
       child: InkWell(
         onTap: () async {
           final Uri? uri = Uri.tryParse(url);
-          if (uri != null) {
-            await launchUrl(uri, mode: LaunchMode.externalApplication);
+          // Only web/mail links from an answer may open outside.
+          if (uri == null ||
+              !<String>['http', 'https', 'mailto'].contains(uri.scheme)) {
+            return;
           }
+          try {
+            await launchUrl(uri, mode: LaunchMode.externalApplication);
+          } catch (_) {}
         },
         child: Text(label,
             style: base.copyWith(

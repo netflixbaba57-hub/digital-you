@@ -4,7 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// One saved Digital You backend server (name + URL).
 class ServerProfile {
-  const ServerProfile({required this.id, required this.name, required this.url});
+  const ServerProfile(
+      {required this.id, required this.name, required this.url});
 
   factory ServerProfile.fromJson(Map<String, dynamic> json) => ServerProfile(
         id: json['id'] as String? ?? '',
@@ -16,7 +17,8 @@ class ServerProfile {
   final String name;
   final String url;
 
-  Map<String, dynamic> toJson() => <String, dynamic>{'id': id, 'name': name, 'url': url};
+  Map<String, dynamic> toJson() =>
+      <String, dynamic>{'id': id, 'name': name, 'url': url};
 
   ServerProfile copyWith({String? name, String? url}) =>
       ServerProfile(id: id, name: name ?? this.name, url: url ?? this.url);
@@ -41,7 +43,10 @@ class ServerManager {
     name: 'LAN (home/office Wi-Fi)',
     url: 'http://192.168.9.198:1123',
   );
-  static const List<ServerProfile> presets = <ServerProfile>[livePreset, lanPreset];
+  static const List<ServerProfile> presets = <ServerProfile>[
+    livePreset,
+    lanPreset
+  ];
 
   static List<ServerProfile> servers = <ServerProfile>[...presets];
   static ServerProfile selected = livePreset;
@@ -59,12 +64,14 @@ class ServerManager {
     final Uri? uri = Uri.tryParse(s);
     if (uri == null || uri.host.isEmpty) return '';
     final String scheme = uri.scheme.isEmpty ? 'http' : uri.scheme;
+    if (scheme != 'http' && scheme != 'https') return '';
     final String port = uri.hasPort ? ':${uri.port}' : '';
+    final String host = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
     String path = uri.path;
     while (path.endsWith('/')) {
       path = path.substring(0, path.length - 1);
     }
-    return '$scheme://${uri.host}$port$path';
+    return '$scheme://$host$port$path';
   }
 
   static bool isValidUrl(String raw) => normalizeUrl(raw).isNotEmpty;
@@ -76,11 +83,17 @@ class ServerManager {
     final Uri? uri = Uri.tryParse(url);
     if (uri == null || uri.scheme != 'http') return false;
     final String host = uri.host;
-    if (host == 'localhost' || host.startsWith('192.168.') ||
-        host.startsWith('10.') || host.startsWith('172.16.') ||
-        host.startsWith('172.17.') || host.startsWith('172.18.') ||
-        host.startsWith('172.19.') || host.startsWith('172.2') ||
-        host.startsWith('172.30.') || host.startsWith('172.31.')) {
+    final List<int> octets =
+        host.split('.').map((String o) => int.tryParse(o) ?? -1).toList();
+    final bool private172 = octets.length == 4 &&
+        octets[0] == 172 &&
+        octets[1] >= 16 &&
+        octets[1] <= 31;
+    if (host == 'localhost' ||
+        host.startsWith('192.168.') ||
+        host.startsWith('10.') ||
+        host.startsWith('127.') ||
+        private172) {
       return false;
     }
     return true;
@@ -105,8 +118,10 @@ class ServerManager {
         list = <ServerProfile>[...presets];
         // Migrate the old single Backend URL setting, if it was custom.
         final String legacy = normalizeUrl(prefs.getString(legacyUrlKey) ?? '');
-        if (legacy.isNotEmpty && !list.any((ServerProfile s) => s.url == legacy)) {
-          list.add(ServerProfile(id: 'saved-legacy', name: 'Saved server', url: legacy));
+        if (legacy.isNotEmpty &&
+            !list.any((ServerProfile s) => s.url == legacy)) {
+          list.add(ServerProfile(
+              id: 'saved-legacy', name: 'Saved server', url: legacy));
         }
       }
       servers = list;
@@ -126,7 +141,8 @@ class ServerManager {
 
   static Future<void> _save([SharedPreferences? existing]) async {
     try {
-      final SharedPreferences prefs = existing ?? await SharedPreferences.getInstance();
+      final SharedPreferences prefs =
+          existing ?? await SharedPreferences.getInstance();
       await prefs.setString(
         serversKey,
         jsonEncode(servers.map((ServerProfile s) => s.toJson()).toList()),
@@ -163,12 +179,15 @@ class ServerManager {
     return profile;
   }
 
-  static Future<void> update(ServerProfile profile, String name, String url) async {
+  static Future<void> update(
+      ServerProfile profile, String name, String url) async {
     final ServerProfile updated = profile.copyWith(
       name: name.trim().isEmpty ? profile.name : name.trim(),
       url: normalizeUrl(url),
     );
-    servers = servers.map((ServerProfile s) => s.id == profile.id ? updated : s).toList();
+    servers = servers
+        .map((ServerProfile s) => s.id == profile.id ? updated : s)
+        .toList();
     if (selected.id == profile.id) selected = updated;
     await _save();
   }

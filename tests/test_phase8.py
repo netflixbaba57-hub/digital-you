@@ -139,7 +139,7 @@ def test_status_is_phase_8_with_responder_fields():
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["phase"] == "11"
-    assert body["version"] == "1.1.0"
+    assert body["version"] == "1.4.2"
     assert body["responder_mode"] in ("available", "busy", "unavailable", "manual")
     assert "responder_pending" in body
     assert "responder_sent" in body

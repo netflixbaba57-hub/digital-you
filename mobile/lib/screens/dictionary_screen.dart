@@ -17,10 +17,11 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   bool _busy = false;
 
   Future<void> _search() async {
+    if (_busy) return;
     final String word = _word.text.trim();
     if (word.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Write a word first.')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Write a word first.')));
       return;
     }
     setState(() => _busy = true);
@@ -29,8 +30,8 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
       if (mounted) setState(() => _entry = e);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Dictionary failed: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Dictionary failed: $e')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -38,7 +39,10 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   }
 
   @override
-  void dispose() { _word.dispose(); super.dispose(); }
+  void dispose() {
+    _word.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -50,10 +54,12 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
             'meaning, example and synonyms.'),
         const SizedBox(height: 12),
         Row(children: <Widget>[
-          Expanded(child: TextField(
+          Expanded(
+              child: TextField(
             controller: _word,
             decoration: const InputDecoration(
-                labelText: 'Word', hintText: 'e.g. network',
+                labelText: 'Word',
+                hintText: 'e.g. network',
                 border: OutlineInputBorder()),
             onSubmitted: (_) => _search(),
           )),
@@ -61,7 +67,10 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
           FilledButton.icon(
             onPressed: _busy ? null : _search,
             icon: _busy
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.search),
             label: const Text('Search'),
           ),
@@ -69,16 +78,21 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
         if (e != null) ...<Widget>[
           const SizedBox(height: 16),
           Text(e['word']?.toString() ?? '',
-              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-          if (e['urdu_meaning'] != null)
+              style:
+                  const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+          if ((e['urdu_meaning']?.toString() ?? '').isNotEmpty)
             Text('Urdu meaning: ${e['urdu_meaning']}'),
-          if (e['english_meaning'] != null)
+          if ((e['english_meaning']?.toString() ?? '').isNotEmpty)
             Text('English meaning: ${e['english_meaning']}'),
-          ...((e['meanings'] as List<dynamic>?) ?? <dynamic>[]).map(
-              (dynamic m) => ListTile(
+          ...((e['meanings'] as List<dynamic>?) ?? <dynamic>[])
+              .map((dynamic m) => ListTile(
                     dense: true,
-                    title: Text((m as Map<String, dynamic>)['definition']?.toString() ?? ''),
-                    subtitle: Text(m['part_of_speech']?.toString() ?? ''),
+                    title: Text(m is Map
+                        ? (m['definition']?.toString() ?? '')
+                        : m.toString()),
+                    subtitle: Text(m is Map
+                        ? (m['part_of_speech']?.toString() ?? '')
+                        : ''),
                   )),
           if (((e['examples'] as List<dynamic>?) ?? <dynamic>[]).isNotEmpty)
             Text('Example: ${(e['examples'] as List<dynamic>).first}'),

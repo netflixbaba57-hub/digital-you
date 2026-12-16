@@ -250,7 +250,8 @@ def summarise(transcript: str, title: str) -> tuple[str, list[str], list[str], s
     """Summarise a transcript. Returns (summary, key_points, notes, method)
     where method is 'ollama' or 'extractive' — the API reports it so the
     app never presents an extractive summary as a model summary."""
-    if default_client.is_reachable():
+    from services.brain import ollama_allowed
+    if ollama_allowed() and default_client.is_reachable():
         prompt = (
             f"Summarise this video transcript titled '{title}' in 3-5 sentences. "
             "Then list 3-5 key points, one per line starting with '- '. "
@@ -387,7 +388,7 @@ def search_videos(query: str, limit: int = 3) -> list[dict]:
                 score += 3
             if tok in tokenize(video.get("summary", "") or ""):
                 score += 2
-            if tok in tokenize(video.get("transcript", "") or ""):
+            if tok in tokenize((get_video(video["id"]) or {}).get("transcript", "") or ""):
                 score += 1
         if score > 0:
             scored.append((score, video))
@@ -426,7 +427,8 @@ def ask_video(video_id: int, question: str) -> dict | None:
         f"Key points: {'; '.join(record.get('key_points') or [])}\n\n"
         f"Transcript:\n{transcript[:8000]}"
     )
-    if default_client.is_reachable():
+    from services.brain import ollama_allowed
+    if ollama_allowed() and default_client.is_reachable():
         messages = [
             {"role": "system", "content": (
                 "You answer questions about one video, using ONLY the "

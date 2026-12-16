@@ -190,7 +190,10 @@ def decrypt_bytes(token: bytes) -> bytes:
 
 
 def _token_dir() -> Path:
-    d = Path(settings.storage_dir) / TOKEN_DIRNAME
+    # Per-user token store: one login can never list/delete/overwrite
+    # another user's stored tokens. uid 0 = legacy local mode.
+    from services.auth_users import current_user_id
+    d = Path(settings.storage_dir) / TOKEN_DIRNAME / str(current_user_id.get())
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -340,10 +343,11 @@ def log_security_event(action: str, detail: str = "") -> dict:
     store/delete). ``detail`` must never contain a secret or a token."""
     init_db()
     clean_detail = SECRET_KEY_PATTERN.sub("[secret]", detail or "")
+    from services.auth_users import current_user_id
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO security_audit (action, detail) VALUES (?, ?)",
-            (action, clean_detail),
+            "INSERT INTO security_audit (action, detail, user_id) VALUES (?, ?, ?)",
+            (action, clean_detail, current_user_id.get()),
         )
         conn.commit()
         row = conn.execute(
@@ -355,9 +359,10 @@ def log_security_event(action: str, detail: str = "") -> dict:
 def list_security_events(limit: int = 100) -> list[dict]:
     init_db()
     with get_connection() as conn:
+        from services.auth_users import current_user_id
         rows = conn.execute(
-            "SELECT * FROM security_audit ORDER BY id DESC LIMIT ?",
-            (max(1, min(limit, 500)),),
+            "SELECT * FROM security_audit WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (current_user_id.get(), max(1, min(limit, 500))),
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -365,5 +370,7 @@ def list_security_events(limit: int = 100) -> list[dict]:
 def count_security_events() -> int:
     init_db()
     with get_connection() as conn:
-        row = conn.execute("SELECT COUNT(*) AS n FROM security_audit").fetchone()
+        from services.auth_users import current_user_id
+        row = conn.execute("SELECT COUNT(*) AS n FROM security_audit WHERE user_id = ?",
+                           (current_user_id.get(),)).fetchone()
     return int(row["n"])

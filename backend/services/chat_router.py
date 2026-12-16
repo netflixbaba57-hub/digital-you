@@ -28,8 +28,16 @@ HELP = """I can do everything from this chat box. Try:
 Type help any time to see this list."""
 
 
+def _sender_name() -> str:
+    try:
+        from services.auth_users import current_user_id, username_for
+        return (username_for(current_user_id.get()) or "Yasir").capitalize()
+    except Exception:
+        return "Yasir"
+
+
 def _r(reply, intent, tool=None, **kw):
-    return {"reply": reply, "source": intent if intent in ("dictionary","research") else "chat-router", "model": "chat-router",
+    return {"reply": reply, "source": intent if intent in ("dictionary","research","safety") else "chat-router", "model": "chat-router",
             "intent": intent, "tool": tool or intent, "confidence": 1.0, **kw}
 
 
@@ -43,6 +51,27 @@ def route(message: str, status_fn=None):
     from services import conversation as conv_svc
     from services.memory_service import add_memory, list_categories, list_memories
     from services.image_gen import detect_image_request, generate_image
+
+    # Safety first: router/provider must never bypass the guardrail
+    # (e.g. "research: how to make a bomb").
+    from services.brain_profile import safety_refusal
+    refusal = safety_refusal(msg)
+    if refusal:
+        return _r(refusal, "safety")
+    # Role gates: kids/limited = chat, dictionary, memory (+reminders
+    # for limited) only. Business/research/video/apps/health tools
+    # need a family/owner account — same rule as the REST endpoints.
+    from services.auth_users import can as _can0, current_user_id as _uid0
+    if not _can0(_uid0.get(), "research") and re.search(
+            r"\b(expense|kharcha|udhar|wasooli|customers?|orders?|stock|inventory|"
+            r"appointment|calendar|meetings?|email draft|whatsapp draft|health|"
+            r"travel|trip plan|quran|ayat|hadith|cv|resume|interview|usage|"
+            r"research|videos?|linked apps|integrations|subnet|ping|port check|"
+            r"invoice|quotation|letter banao|report banao|briefing)\b", low):
+        return _r("Your account role does not allow this tool. Ask the owner, Yasir.", "role_gate")
+    if not _can0(_uid0.get(), "reminders") and re.search(
+            r"\b(remind me|reminder|my reminders)\b", low):
+        return _r("Your account role does not allow reminders. Ask the owner, Yasir.", "role_gate")
 
     # Reminders + daily briefing
     from services.tasks import daily_briefing, delete_reminder, parse_reminder, set_reminder_status
@@ -175,6 +204,8 @@ def route(message: str, status_fn=None):
     if m and re.search(r"appointment|calendar", low):
         from datetime import datetime as _dt, timedelta as _td
         hour = int(m.group(2)); minute = int(m.group(3) or 0)
+        if hour > 23 or minute > 59:
+            return _r("Please give a correct time, like: appointment dentist tomorrow at 5pm", "appointment_add")
         if m.group(4) == "pm" and hour < 12:
             hour += 12
         day = 1 if re.search(r"tomorrow|kal", low) else 0
@@ -216,7 +247,8 @@ def route(message: str, status_fn=None):
         return _r(f"## Email draft\n\n**Subject:** {topic[:70]}\n\n"
                   f"Dear Sir/Madam,\n\nI am writing about {topic}. "
                   "Please let me know a good time to discuss this.\n\n"
-                  "Thank you for your time.\n\nYours faithfully,\nYasir\n\n"
+                  "Thank you for your time.\n\nYours faithfully,\n"
+                  + _sender_name() + "\n\n"
                   "_Draft only — nothing was sent. Edit it, then send "
                   "yourself from Gmail._", "email_draft")
     m = re.match(r"(?:whatsapp draft|draft whatsapp|whatsapp reply)[: ]+(.+)", msg, re.I | re.S)

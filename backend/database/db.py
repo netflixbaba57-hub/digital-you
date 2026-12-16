@@ -256,7 +256,9 @@ def init_db() -> None:
         if "status" not in ucols:
             conn.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'")
         for table in ("memories", "personality_samples", "videos",
-                      "documents", "task_runs", "scheduled_reminders"):
+                      "documents", "task_runs", "scheduled_reminders",
+                      "responder_inbox", "responder_history",
+                      "integration_audit", "security_audit"):
             tcols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
             if "user_id" not in tcols:
                 conn.execute(
@@ -276,5 +278,25 @@ def init_db() -> None:
                 conn.execute(ddl)
             except Exception:
                 pass
+        # Responder settings per user: old schema had CHECK(id=1) single
+        # global row shared by every login. Rebuild keyed by user_id.
+        rs_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table'"
+            " AND name='responder_settings'").fetchone()
+        if rs_sql and "user_id" not in (rs_sql[0] or ""):
+            conn.execute("ALTER TABLE responder_settings RENAME TO responder_settings_old")
+            conn.execute(
+                """CREATE TABLE responder_settings (
+                    user_id INTEGER PRIMARY KEY,
+                    mode TEXT NOT NULL DEFAULT 'manual',
+                    allowed_categories TEXT NOT NULL DEFAULT '["family", "friends"]',
+                    routine_templates TEXT NOT NULL DEFAULT '{}',
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+            conn.execute(
+                "INSERT OR IGNORE INTO responder_settings"
+                " (user_id, mode, allowed_categories, routine_templates)"
+                " SELECT 0, mode, allowed_categories, routine_templates"
+                " FROM responder_settings_old")
+            conn.execute("DROP TABLE responder_settings_old")
         conn.commit()
     _initialized.add(key)

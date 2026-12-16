@@ -35,24 +35,37 @@ class _VideoScreenState extends State<VideoScreen> {
   }
 
   @override
-  void dispose() { _poll?.cancel(); super.dispose(); }
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
 
   void _startPolling() {
     _poll?.cancel();
     _poll = Timer.periodic(const Duration(seconds: 3), (Timer t) async {
-      await _load();
+      await _load(silent: true);
       if (!_videos.any((VideoItem v) => !v.isDone && !v.isFailed)) t.cancel();
     });
   }
 
-  Future<void> _load() async {
-    if (mounted) setState(() => _loading = true);
+  Future<void> _load({bool silent = false}) async {
+    // Silent while polling: no skeleton flash every 3 seconds.
+    if (mounted && !silent && _videos.isEmpty) {
+      setState(() => _loading = true);
+    }
     try {
       final videos = await _api.listVideos();
       if (mounted) setState(() => _videos = videos);
+      // Keep updating a video that is still learning, even when this
+      // screen was reopened after the upload.
+      if (videos.any((VideoItem v) => !v.isDone && !v.isFailed) &&
+          (_poll == null || !_poll!.isActive)) {
+        _startPolling();
+      }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not load videos: $e')));
+      if (mounted && !silent) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not load videos: $e')));
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -60,10 +73,20 @@ class _VideoScreenState extends State<VideoScreen> {
   }
 
   Future<void> _upload() async {
-    final XFile? picked = await _picker.pickVideo(source: ImageSource.gallery);
+    XFile? picked;
+    try {
+      picked = await _picker.pickVideo(source: ImageSource.gallery);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not open the gallery: $e')));
+      }
+      return;
+    }
     if (!mounted) return;
     if (picked == null) return;
-    final String suggestedTitle = picked.name.split('.').first.replaceAll(RegExp(r'[_-]+'), ' ');
+    final String suggestedTitle =
+        picked.name.split('.').first.replaceAll(RegExp(r'[_-]+'), ' ');
     final titleController = TextEditingController(text: suggestedTitle);
     final String? title = await showDialog<String>(
       context: context,
@@ -71,11 +94,17 @@ class _VideoScreenState extends State<VideoScreen> {
         title: const Text('Learn this video'),
         content: TextField(
           controller: titleController,
-          decoration: const InputDecoration(labelText: 'Title', border: OutlineInputBorder()),
+          decoration: const InputDecoration(
+              labelText: 'Title', border: OutlineInputBorder()),
         ),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.of(context).pop(null), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(context).pop(titleController.text.trim()), child: const Text('Upload')),
+          TextButton(
+              onPressed: () => Navigator.of(context).pop(null),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () =>
+                  Navigator.of(context).pop(titleController.text.trim()),
+              child: const Text('Upload')),
         ],
       ),
     );
@@ -83,7 +112,8 @@ class _VideoScreenState extends State<VideoScreen> {
     if (title == null) return;
     setState(() => _uploading = true);
     try {
-      final VideoItem video = await _api.uploadVideo(picked.path, title: title.isEmpty ? null : title);
+      final VideoItem video = await _api.uploadVideo(picked.path,
+          title: title.isEmpty ? null : title);
       await _load();
       if (!video.isDone && !video.isFailed) _startPolling();
       if (mounted) {
@@ -100,7 +130,10 @@ class _VideoScreenState extends State<VideoScreen> {
         );
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Upload failed: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Upload failed: $e')));
+      }
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
@@ -139,9 +172,14 @@ class _VideoScreenState extends State<VideoScreen> {
             const Padding(
               padding: EdgeInsets.all(8),
               child: Row(children: <Widget>[
-                SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2)),
                 SizedBox(width: 8),
-                Expanded(child: Text('Learning video in the background… please wait.')),
+                Expanded(
+                    child:
+                        Text('Learning video in the background… please wait.')),
               ]),
             ),
           Expanded(
@@ -151,18 +189,23 @@ class _VideoScreenState extends State<VideoScreen> {
                     ? const Center(
                         child: Padding(
                           padding: EdgeInsets.all(24),
-                          child: Text('No videos learned yet. Tap + below to upload one.', textAlign: TextAlign.center),
+                          child: Text(
+                              'No videos learned yet. Tap + below to upload one.',
+                              textAlign: TextAlign.center),
                         ),
                       )
                     : ListView.builder(
+                        padding: const EdgeInsets.only(bottom: 88),
                         itemCount: _videos.length,
                         itemBuilder: (BuildContext context, int i) {
                           final VideoItem video = _videos[i];
                           final String subtitle = <String>[
                             video.status,
-                            if (video.durationLabel.isNotEmpty) video.durationLabel,
+                            if (video.durationLabel.isNotEmpty)
+                              video.durationLabel,
                             if (video.sizeLabel.isNotEmpty) video.sizeLabel,
-                            if (video.isFailed && video.error != null) video.error!,
+                            if (video.isFailed && video.error != null)
+                              video.error!,
                           ].join(' • ');
                           return ListTile(
                             leading: Icon(
@@ -174,7 +217,8 @@ class _VideoScreenState extends State<VideoScreen> {
                               color: _statusColor(video.status),
                             ),
                             title: Text(video.title),
-                            subtitle: Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(subtitle,
+                                maxLines: 2, overflow: TextOverflow.ellipsis),
                             trailing: IconButton(
                               icon: const Icon(Icons.delete_outline),
                               tooltip: 'Delete video',
@@ -183,10 +227,17 @@ class _VideoScreenState extends State<VideoScreen> {
                                   context: context,
                                   builder: (BuildContext ctx) => AlertDialog(
                                     title: const Text('Delete this video?'),
-                                    content: Text('"${video.title}" and what was learned from it will be deleted.'),
+                                    content: Text(
+                                        '"${video.title}" and what was learned from it will be deleted.'),
                                     actions: <Widget>[
-                                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                                      FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+                                      TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(ctx, false),
+                                          child: const Text('Cancel')),
+                                      FilledButton(
+                                          onPressed: () =>
+                                              Navigator.pop(ctx, true),
+                                          child: const Text('Delete')),
                                     ],
                                   ),
                                 );
@@ -197,7 +248,9 @@ class _VideoScreenState extends State<VideoScreen> {
                                 } catch (e) {
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Could not delete video: $e')));
+                                        SnackBar(
+                                            content: Text(
+                                                'Could not delete video: $e')));
                                   }
                                 }
                               },
@@ -205,7 +258,8 @@ class _VideoScreenState extends State<VideoScreen> {
                             onTap: () async {
                               await Navigator.of(context).push(
                                 MaterialPageRoute<void>(
-                                  builder: (BuildContext context) => _VideoDetailPage(videoId: video.id),
+                                  builder: (BuildContext context) =>
+                                      _VideoDetailPage(videoId: video.id),
                                 ),
                               );
                               await _load();
@@ -219,7 +273,10 @@ class _VideoScreenState extends State<VideoScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _uploading ? null : _upload,
         icon: _uploading
-            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.upload),
         label: Text(_uploading ? 'Uploading…' : 'Upload video'),
       ),
@@ -252,13 +309,15 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
     _load();
   }
 
-
   Future<void> _load() async {
     try {
       final video = await _api.getVideo(widget.videoId);
       if (mounted) setState(() => _video = video);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not load video: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not load video: $e')));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -266,13 +325,21 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
 
   Future<void> _ask() async {
     final String question = _askController.text.trim();
-    if (question.isEmpty || _video == null) return;
+    if (question.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Write a question first.')));
+      return;
+    }
+    if (_video == null) return;
     setState(() => _asking = true);
     try {
       final String reply = await _api.askVideo(_video!.id, question);
       if (mounted) setState(() => _answer = reply);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not ask: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not ask: $e')));
+      }
     } finally {
       if (mounted) setState(() => _asking = false);
     }
@@ -288,7 +355,12 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
   Widget build(BuildContext context) {
     final VideoItem? video = _video;
     return Scaffold(
-      appBar: AppBar(title: Text(video?.title ?? 'Video')),
+      appBar: AppBar(title: Text(video?.title ?? 'Video'), actions: <Widget>[
+        IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh status',
+            onPressed: _load),
+      ]),
       body: _loading
           ? const SkeletonList()
           : video == null
@@ -296,20 +368,26 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: <Widget>[
-                    Text('Status: ${video.status}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    Text('Status: ${video.status}',
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
                     if (video.isFailed && video.error != null) ...<Widget>[
                       const SizedBox(height: 8),
                       Text('Could not learn this video: ${video.error}'),
                     ],
-                    if (video.summary != null && video.summary!.isNotEmpty) ...<Widget>[
+                    if (video.summary != null &&
+                        video.summary!.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 16),
-                      const Text('Summary', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      const Text('Summary',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
                       Text(video.summary!),
                     ],
                     if (video.keyPoints.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 16),
-                      const Text('Key points', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      const Text('Key points',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
                       ...video.keyPoints.map((String p) => Padding(
                             padding: const EdgeInsets.only(bottom: 4),
@@ -318,13 +396,17 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
                     ],
                     if (video.notes.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 16),
-                      const Text('Topics', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      const Text('Topics',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
                       Text(video.notes.join(', ')),
                     ],
                     if (video.isDone) ...<Widget>[
                       const SizedBox(height: 16),
-                      const Text('Ask about this video', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      const Text('Ask about this video',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
                       Row(
                         children: <Widget>[
@@ -332,7 +414,8 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
                             child: TextField(
                               controller: _askController,
                               decoration: const InputDecoration(
-                                hintText: 'e.g. What were the three strategies?',
+                                hintText:
+                                    'e.g. What were the three strategies?',
                                 border: OutlineInputBorder(),
                               ),
                               onSubmitted: (_) => _ask(),
@@ -341,7 +424,11 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
                           const SizedBox(width: 8),
                           IconButton.filled(
                             icon: _asking
-                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2))
                                 : const Icon(Icons.send),
                             onPressed: _asking ? null : _ask,
                           ),
@@ -352,16 +439,20 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
                         Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            border: Border.all(color: Theme.of(context).dividerColor),
+                            border: Border.all(
+                                color: Theme.of(context).dividerColor),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(_answer!),
                         ),
                       ],
                     ],
-                    if (video.transcript != null && video.transcript!.isNotEmpty) ...<Widget>[
+                    if (video.transcript != null &&
+                        video.transcript!.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 16),
-                      const Text('Transcript', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      const Text('Transcript',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
                       Text(video.transcript!),
                     ],

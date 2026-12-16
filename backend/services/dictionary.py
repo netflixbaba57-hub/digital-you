@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from database.db import get_connection, init_db
 from services.dictionary_curated import CURATED
@@ -128,7 +129,7 @@ def _wordnet(word: str) -> dict | None:
 def _online(word: str) -> dict | None:
     headers = {"User-Agent": "DigitalYou/1.3.1 dictionary"}
     try:
-        r = _http().get(f"https://api.dictionaryapi.dev/api/v2/entries/en/{word}",
+        r = _http().get(f"https://api.dictionaryapi.dev/api/v2/entries/en/{quote(word, safe='')}",
                          headers=headers, timeout=15)
         if r.status_code == 200:
             data = r.json()[0]
@@ -149,7 +150,7 @@ def _online(word: str) -> dict | None:
         pass
     try:
         r = _http().get(
-            f"https://en.wiktionary.org/api/rest_v1/page/definition/{word}",
+            f"https://en.wiktionary.org/api/rest_v1/page/definition/{quote(word, safe='')}",
             headers=headers, timeout=15)
         if r.status_code == 200:
             meanings = []
@@ -170,7 +171,11 @@ def _online(word: str) -> dict | None:
 def lookup(word: str, lang: str = "en") -> dict:
     """Order: curated common words > offline Urdu seed > online
     (sense-ranked) > WordNet (sense-ranked)."""
+    if lang not in ("en", "ur"):
+        raise ValueError("lang must be en or ur")
     word = word.strip().lower().strip("?.!")
+    if len(word) > 60:
+        raise ValueError("Please write one word.")
     if not word:
         raise ValueError("Please write a word.")
     cached = _cache_get(word, lang)

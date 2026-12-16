@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     # PUBLIC_BASE_URL=https://digitalyou.example.com (docs/HTTPS.md)
     public_base_url: str = ""
     # Auto-update check (app compares with its own version).
-    app_latest_version: str = "1.4.0"
+    app_latest_version: str = "1.4.2"
     app_download_url: str = "https://github.com/netflixbaba57-hub/digital-you/actions"
     app_update_notes: str = "Fast chat, call mode, vault, expenses, admin, Ollama owner-only."
     ollama_url: str = "http://localhost:11434"

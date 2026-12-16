@@ -15,8 +15,12 @@ def image_info(data: bytes) -> dict:
     info = {"bytes": len(data)}
     try:
         from PIL import Image
+        Image.MAX_IMAGE_PIXELS = 40_000_000
         img = Image.open(io.BytesIO(data))
-        info.update({"format": img.format, "width": img.width,
+        fmt = img.format
+        img.verify()
+        img = Image.open(io.BytesIO(data))
+        info.update({"format": fmt, "width": img.width,
                      "height": img.height, "mode": img.mode})
     except Exception:
         info["format"] = "unknown"
@@ -30,16 +34,24 @@ def ocr_text(data: bytes) -> str:
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
             f.write(data)
             path = f.name
-        proc = subprocess.run(["tesseract", path, "stdout", "-l", "eng+urd"],
-                              capture_output=True, text=True, timeout=60)
-        Path(path).unlink(missing_ok=True)
-        return proc.stdout.strip()
+        try:
+            proc = subprocess.run(["tesseract", path, "stdout", "-l", "eng+urd"],
+                                  capture_output=True, text=True, timeout=60)
+            return proc.stdout.strip()
+        finally:
+            Path(path).unlink(missing_ok=True)
     except Exception:
         return ""
 
 
 def ask_photo(data: bytes, question: str, mime: str = "image/jpeg") -> dict:
+    if mime not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+        mime = "image/jpeg"
+    question = (question or "What is in this photo?")[:1000]
     info = image_info(data)
+    if info.get("format") in (None, "unknown"):
+        return {"reply": "That file is not a readable photo. Please send a JPG or PNG photo.",
+                "source": "local-info", "info": info, "ocr_text": ""}
     # Vision via user's own provider key, when selected.
     try:
         from services import linked as linked_svc

@@ -626,8 +626,9 @@ def ask_document(doc_id: int, question: str) -> dict | None:
             "source": "unavailable", "model": settings.ollama_model,
         }
     from services.ollama_client import default_client
+    from services.brain import ollama_allowed
 
-    if default_client.is_reachable():
+    if ollama_allowed() and default_client.is_reachable():
         messages = [
             {"role": "system", "content": (
                 "You answer questions about one document, using ONLY the "
@@ -746,9 +747,9 @@ def parse_reminder(message: str, now: datetime | None = None) -> dict | None:
     when = None
     m = re.search(r"\bin\s+(\d+)\s*(minute|min|hour|ghante|ghanta)s?\b", low)
     if m:
-        n = int(m.group(1))
+        n = min(int(m.group(1)), 525600)  # cap: ~1 year, no overflow
         when = now + (timedelta(minutes=n) if m.group(2).startswith(("min",))
-                      else timedelta(hours=n))
+                      else timedelta(hours=min(n, 8760)))
     day_offset = 0
     if re.search(r"\b(tomorrow|kal)\b", low):
         day_offset = 1
@@ -769,7 +770,7 @@ def parse_reminder(message: str, now: datetime | None = None) -> dict | None:
             if re.search(r"\b(evening|shaam|sham|raat|night)\b", low) and hour < 12:
                 hour += 12
         when = (now + timedelta(days=day_offset)).replace(
-            hour=min(hour, 23), minute=minute, second=0, microsecond=0)
+            hour=min(hour, 23), minute=min(minute, 59), second=0, microsecond=0)
         if when <= now and day_offset == 0:
             when += timedelta(days=1)
     if when is None:

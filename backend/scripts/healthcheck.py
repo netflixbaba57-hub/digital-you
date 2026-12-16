@@ -30,7 +30,7 @@ import sys
 import urllib.error
 import urllib.request
 
-EXPECTED_VERSION = "1.1.0"
+EXPECTED_VERSION = "1.4.2"
 EXPECTED_PHASE = "11"
 
 # (label, path, checker) — checker(body) -> (result, detail).

@@ -12,7 +12,8 @@ local SQLite, same database as memory.
 from __future__ import annotations
 
 from core.config import settings
-from database.db import get_connection
+from database.db import get_connection, init_db
+from services.auth_users import current_user_id
 
 
 def log_audit(platform: str, action: str, status: str, detail: str = "") -> dict:
@@ -22,11 +23,12 @@ def log_audit(platform: str, action: str, status: str, detail: str = "") -> dict
         # Strip anything that looks like a message body: keep only the
         # first short line of the detail.
         detail = detail.split("\n")[0][:200]
+    init_db()
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO integration_audit (platform, action, status, detail)"
-            " VALUES (?, ?, ?, ?)",
-            (platform, action, status, detail),
+            "INSERT INTO integration_audit (platform, action, status, detail, user_id)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (platform, action, status, detail, current_user_id.get()),
         )
         conn.commit()
         row_id = cur.lastrowid
@@ -35,10 +37,11 @@ def log_audit(platform: str, action: str, status: str, detail: str = "") -> dict
 
 def list_audit(limit: int = 100) -> list[dict]:
     """Newest audit rows first."""
+    init_db()
     with get_connection() as conn:
         rows = conn.execute(
             "SELECT id, platform, action, status, detail, created_at"
-            " FROM integration_audit ORDER BY id DESC LIMIT ?",
-            (limit,),
+            " FROM integration_audit WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (current_user_id.get(), limit),
         ).fetchall()
     return [dict(r) for r in rows]

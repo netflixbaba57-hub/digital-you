@@ -105,6 +105,7 @@ def save_turn(role: str, content: str, conversation_id=None) -> int:
     return tid
 
 def recent_history(limit: int = 20, conversation_id=None) -> list[dict]:
+    limit = max(1, min(int(limit), 500))
     init_db()
     with get_connection() as conn:
         tid=_ensure(conn)
@@ -117,12 +118,16 @@ def recent_history(limit: int = 20, conversation_id=None) -> list[dict]:
     return [{"role": r[0], "content": r[1]} for r in reversed(rows)]
 
 def clear_history(conversation_id=None) -> int:
+    """Clear one thread. Returns -1 when a named thread is not the
+    caller's (never silently clear the default thread instead)."""
     init_db()
     with get_connection() as conn:
         tid=_ensure(conn)
         if conversation_id:
             row=conn.execute("SELECT id FROM conversation_threads WHERE id=? AND user_id=?",(conversation_id,current_user_id.get())).fetchone()
-            if row: tid=row[0]
+            if not row:
+                conn.commit(); return -1
+            tid=row[0]
         cur = conn.execute("DELETE FROM conversations WHERE user_id=? AND conversation_id=?", (current_user_id.get(), tid))
         conn.execute("UPDATE conversation_threads SET summary='' WHERE id=?", (tid,))
         conn.commit()

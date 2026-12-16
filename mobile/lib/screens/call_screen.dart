@@ -26,8 +26,7 @@ class _CallScreenState extends State<CallScreen>
   final SilenceDetector _silence = SilenceDetector();
   final BargeInDetector _barge = BargeInDetector();
   late final AnimationController _pulse = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 900))
-    ..repeat(reverse: true);
+      vsync: this, duration: const Duration(milliseconds: 900));
 
   int? _conversationId;
   int _generation = 0; // invalidates stale async loops
@@ -64,6 +63,11 @@ class _CallScreenState extends State<CallScreen>
 
   void _set(CallState next, String stage) {
     _machine.go(next);
+    if (_inCall) {
+      if (!_pulse.isAnimating) _pulse.repeat(reverse: true);
+    } else {
+      _pulse.stop();
+    }
     if (mounted) setState(() => _stage = stage);
   }
 
@@ -75,9 +79,13 @@ class _CallScreenState extends State<CallScreen>
   }
 
   Future<void> _startCall() async {
+    if (_inCall) return;
     final int gen = ++_generation;
     _noSpeechCount = 0;
+    _muted = false;
+    if (mounted) setState(() => _stage = 'Starting call…');
     await _voice.setSpeakerphone(_speaker);
+    if (gen != _generation) return;
     if (!_machine.go(CallState.listening)) return;
     await _listenTurn(gen);
   }
@@ -117,6 +125,10 @@ class _CallScreenState extends State<CallScreen>
     if (gen != _generation || !_inCall) return;
     if (event == SilenceEvent.noSpeech) {
       await _voice.cancelRecording();
+      if (_muted) {
+        _set(CallState.muted, 'Muted — tap mic to talk');
+        return;
+      }
       _noSpeechCount++;
       if (_noSpeechCount >= 3) {
         await _endCall(note: 'I could not hear you. Call ended.');
@@ -140,14 +152,18 @@ class _CallScreenState extends State<CallScreen>
           speak: true, conversationId: _conversationId);
     } catch (e) {
       if (gen != _generation) return;
-      if (mounted) setState(() => _stage = 'Voice server problem. Listening again…');
+      if (mounted) {
+        setState(() => _stage = 'Voice server problem. Listening again…');
+      }
       await Future<void>.delayed(const Duration(seconds: 1));
       await _listenTurn(gen);
       return;
     }
     if (gen != _generation || !_inCall) return;
     if (result == null || (result['transcript'] as String? ?? '').isEmpty) {
-      if (mounted) setState(() => _stage = 'I did not catch that — speak again');
+      if (mounted) {
+        setState(() => _stage = 'I did not catch that — speak again');
+      }
       await _listenTurn(gen);
       return;
     }
@@ -202,6 +218,7 @@ class _CallScreenState extends State<CallScreen>
   /// detection is unavailable).
   void _finishTurn() {
     if (_state == CallState.listening &&
+        _voice.isRecording &&
         _turnDone != null &&
         !_turnDone!.isCompleted) {
       _turnDone!.complete(SilenceEvent.endOfTurn);
@@ -211,9 +228,20 @@ class _CallScreenState extends State<CallScreen>
   Future<void> _toggleMute() async {
     setState(() => _muted = !_muted);
     if (_muted && _state == CallState.listening) {
+      // Wake the waiting turn at once (it must not sit on its 32s
+      // timeout and later cancel the next turn's mic stream).
+      if (_turnDone != null && !_turnDone!.isCompleted) {
+        _turnDone!.complete(SilenceEvent.noSpeech);
+      }
       await _ampSub?.cancel();
       await _voice.cancelRecording();
       _set(CallState.muted, 'Muted — tap mic to talk');
+    } else if (_muted &&
+        (_state == CallState.thinking || _state == CallState.speaking)) {
+      // Takes effect when this turn finishes: _listenTurn sees _muted.
+      if (mounted) {
+        setState(() => _stage = 'Muted after this reply — tap mic to talk');
+      }
     } else if (!_muted && _state == CallState.muted) {
       await _listenTurn(_generation);
     }
@@ -226,6 +254,17 @@ class _CallScreenState extends State<CallScreen>
 
   Future<void> _endCall({String note = 'Call ended'}) async {
     _generation++;
+    if (_turnDone != null && !_turnDone!.isCompleted) {
+      _turnDone!.complete(SilenceEvent.noSpeech);
+    }
+    _machine.go(CallState.ended);
+    _pulse.stop();
+    if (mounted) {
+      setState(() {
+        _stage = note;
+        _muted = false;
+      });
+    }
     await _ampSub?.cancel();
     await _voice.stopSpeaking();
     await _voice.cancelRecording();
@@ -339,8 +378,7 @@ class _CallScreenState extends State<CallScreen>
                   Text('You: $_lastUser', textAlign: TextAlign.center),
                 if (_lastReply.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 8),
-                  Text('Digital You: $_lastReply',
-                      textAlign: TextAlign.center),
+                  Text('Digital You: $_lastReply', textAlign: TextAlign.center),
                 ],
               ]),
             ),
@@ -352,39 +390,41 @@ class _CallScreenState extends State<CallScreen>
               label: const Text('Start call'),
             )
           else
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: <Widget>[
-              IconButton.filledTonal(
-                tooltip: _muted ? 'Unmute' : 'Mute',
-                onPressed: _toggleMute,
-                icon: Icon(_muted ? Icons.mic_off : Icons.mic),
-              ),
-              const SizedBox(width: 12),
-              IconButton.filledTonal(
-                tooltip: _speaker ? 'Speaker on' : 'Speaker off',
-                onPressed: _toggleSpeaker,
-                icon: Icon(_speaker ? Icons.volume_up : Icons.volume_off),
-              ),
-              const SizedBox(width: 12),
-              if (_state == CallState.listening)
-                FilledButton.icon(
-                  onPressed: _finishTurn,
-                  icon: const Icon(Icons.done),
-                  label: const Text('Done'),
-                ),
-              if (_state == CallState.speaking)
-                FilledButton.icon(
-                  onPressed: _interrupt,
-                  icon: const Icon(Icons.pan_tool_outlined),
-                  label: const Text('Interrupt'),
-                ),
-              const SizedBox(width: 12),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: Colors.red),
-                onPressed: () => _endCall(),
-                icon: const Icon(Icons.call_end),
-                label: const Text('End'),
-              ),
-            ]),
+            Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
+                children: <Widget>[
+                  IconButton.filledTonal(
+                    tooltip: _muted ? 'Unmute' : 'Mute',
+                    onPressed: _toggleMute,
+                    icon: Icon(_muted ? Icons.mic_off : Icons.mic),
+                  ),
+                  IconButton.filledTonal(
+                    tooltip: _speaker ? 'Speaker on' : 'Speaker off',
+                    onPressed: _toggleSpeaker,
+                    icon: Icon(_speaker ? Icons.volume_up : Icons.volume_off),
+                  ),
+                  if (_state == CallState.listening)
+                    FilledButton.icon(
+                      onPressed: _finishTurn,
+                      icon: const Icon(Icons.done),
+                      label: const Text('Done'),
+                    ),
+                  if (_state == CallState.speaking)
+                    FilledButton.icon(
+                      onPressed: _interrupt,
+                      icon: const Icon(Icons.pan_tool_outlined),
+                      label: const Text('Interrupt'),
+                    ),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                    onPressed: () => _endCall(),
+                    icon: const Icon(Icons.call_end),
+                    label: const Text('End'),
+                  ),
+                ]),
           const SizedBox(height: 24),
         ]),
       ),

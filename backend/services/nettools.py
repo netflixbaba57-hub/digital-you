@@ -15,7 +15,17 @@ _HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,253}$")
 
 def _valid_host(host: str) -> str:
     host = (host or "").strip().strip("[]")
-    if host.lower() in _BLOCKED or not _HOST_RE.match(host):
+    # Leading '-' would be parsed as a ping option (e.g. -f flood).
+    if host.startswith("-") or host.lower() in _BLOCKED or not _HOST_RE.match(host):
+        raise ValueError("Please give one valid host name or IP address.")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip in ipaddress.ip_network("169.254.0.0/16"):
+            raise ValueError("That address is blocked.")
+    except ValueError as exc:
+        if "blocked" in str(exc):
+            raise
+    if False:
         raise ValueError("Please give one valid host name or IP address.")
     return host
 
@@ -54,13 +64,19 @@ def port_check(host: str, port: int) -> dict:
 
 def subnet_calc(cidr: str) -> dict:
     net = ipaddress.ip_network(cidr.strip(), strict=False)
-    hosts = list(net.hosts())
+    # Arithmetic only: list(net.hosts()) on /0 tries to build 4B entries.
+    if net.num_addresses > 2:
+        first = net.network_address + 1
+        last = net.broadcast_address - 1
+    elif net.num_addresses == 2:
+        first, last = net.network_address, net.broadcast_address
+    else:
+        first = last = net.network_address
     return {"network": str(net.network_address), "broadcast": str(net.broadcast_address),
             "netmask": str(net.netmask), "prefix": net.prefixlen,
             "total_addresses": net.num_addresses,
             "usable_hosts": max(net.num_addresses - 2, 0),
-            "first_host": str(hosts[0]) if hosts else None,
-            "last_host": str(hosts[-1]) if hosts else None}
+            "first_host": str(first), "last_host": str(last)}
 
 
 def format_result(kind: str, r: dict) -> str:

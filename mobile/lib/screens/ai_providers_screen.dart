@@ -28,16 +28,21 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
   String? _busy; // "provider:action" currently running
   final Map<String, String> _result = <String, String>{};
 
-  final Map<String, TextEditingController> _keyControllers = <String, TextEditingController>{};
-  final Map<String, TextEditingController> _modelControllers = <String, TextEditingController>{};
+  final Map<String, TextEditingController> _keyControllers =
+      <String, TextEditingController>{};
+  final Map<String, TextEditingController> _modelControllers =
+      <String, TextEditingController>{};
   final Map<String, bool> _showKey = <String, bool>{};
 
   /// Short, simple steps per AI. Shown instead of the backend guide
   /// text so this screen stays in easy English.
   static const Map<String, String> _guides = <String, String>{
-    'anthropic': 'Open the site below. Go to API Keys. Tap Create Key. Copy the key and paste it here. You pay Anthropic for what you use.',
-    'openai': 'Open the site below. Go to API Keys. Tap Create. Copy the key and paste it here. A ChatGPT plan is not the same as an API key. You pay OpenAI for what you use.',
-    'gemini': 'Open the site below. Tap Get API Key. Copy the key and paste it here. A free plan is also there.',
+    'anthropic':
+        'Open the site below. Go to API Keys. Tap Create Key. Copy the key and paste it here. You pay Anthropic for what you use.',
+    'openai':
+        'Open the site below. Go to API Keys. Tap Create. Copy the key and paste it here. A ChatGPT plan is not the same as an API key. You pay OpenAI for what you use.',
+    'gemini':
+        'Open the site below. Tap Get API Key. Copy the key and paste it here. A free plan is also there.',
   };
 
   @override
@@ -57,11 +62,15 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool silent = false}) async {
+    // Silent reload after Save/Remove: keep the list, scroll position
+    // and open tiles instead of flashing the skeleton from the top.
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final Map<String, dynamic> data = await _api.getAiProviders();
       if (!mounted) return;
@@ -72,7 +81,8 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
       for (final Map<String, dynamic> p in providers) {
         final String id = p['provider'].toString();
         _keyControllers.putIfAbsent(id, () => TextEditingController());
-        final TextEditingController model = _modelControllers.putIfAbsent(id, () => TextEditingController());
+        final TextEditingController model =
+            _modelControllers.putIfAbsent(id, () => TextEditingController());
         if (model.text.isEmpty) {
           model.text = (p['model']?.toString().isNotEmpty ?? false)
               ? p['model'].toString()
@@ -87,7 +97,8 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = 'Could not reach the server. Check your internet and try again.';
+        _error =
+            'Could not reach the server. Check your internet and try again.';
         _loading = false;
       });
     }
@@ -101,7 +112,10 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
   Future<void> _openUrl(String url) async {
     final Uri? uri = Uri.tryParse(url);
     if (uri == null || url.isEmpty) return;
-    final bool ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    bool ok = false;
+    try {
+      ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
     if (!ok) _snack('Could not open the link.');
   }
 
@@ -141,7 +155,8 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
     final String key = _keyControllers[id]?.text.trim() ?? '';
     final String model = _modelControllers[id]?.text.trim() ?? '';
     if (key.isEmpty) {
-      _snack('Paste your key first. A saved key is hidden, so paste it again to save.');
+      _snack(
+          'Paste your key first. A saved key is hidden, so paste it again to save.');
       return;
     }
     setState(() => _busy = '$id:save');
@@ -149,9 +164,10 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
       await _api.saveAiProvider(id, key, model);
       _keyControllers[id]?.clear();
       if (!mounted) return;
-      setState(() => _result[id] = 'Key saved. Now tap Test. Then tap the circle above to use it.');
+      setState(() => _result[id] =
+          'Key saved. Now tap Test. Then tap the circle above to use it.');
       _snack('${p['display_name']} key saved.');
-      await _load();
+      await _load(silent: true);
     } catch (_) {
       _snack('Could not save. Check the key and try again.');
     } finally {
@@ -173,7 +189,8 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _result[id] = '⚠️ Test failed. Check your internet and try again.');
+      setState(() =>
+          _result[id] = '⚠️ Test failed. Check your internet and try again.');
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -185,10 +202,15 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
       context: context,
       builder: (BuildContext context) => AlertDialog(
         title: Text('Remove the ${p['display_name']} key?'),
-        content: const Text('The key will be deleted from the server. If chat was using this AI, it will go back to Ollama.'),
+        content: const Text(
+            'The key will be deleted from the server. If chat was using this AI, it will go back to Ollama.'),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('No')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Yes, remove')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('No')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Yes, remove')),
         ],
       ),
     );
@@ -200,7 +222,7 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
       if (!mounted) return;
       setState(() => _result[id] = 'Key removed.');
       _snack('${p['display_name']} key removed.');
-      await _load();
+      await _load(silent: true);
     } catch (_) {
       _snack('Could not remove. Try again.');
     } finally {
@@ -214,7 +236,10 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
       appBar: AppBar(
         title: const Text('Choose your AI'),
         actions: <Widget>[
-          IconButton(icon: const Icon(Icons.refresh), tooltip: 'Reload', onPressed: _loading ? null : _load),
+          IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Reload',
+              onPressed: _loading ? null : _load),
         ],
       ),
       body: _loading
@@ -228,7 +253,10 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
                       children: <Widget>[
                         Text(_error!, textAlign: TextAlign.center),
                         const SizedBox(height: 12),
-                        FilledButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: const Text('Try again')),
+                        FilledButton.icon(
+                            onPressed: _load,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Try again')),
                       ],
                     ),
                   ),
@@ -240,9 +268,12 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
                     children: <Widget>[
                       _museCard(),
                       const SizedBox(height: 16),
-                      const Text('Which AI answers your chats?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      const Text('Which AI answers your chats?',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
-                      const Text('Tap a circle to choose. Ollama runs on your own server. It is free.'),
+                      const Text(
+                          'Tap a circle to choose. Ollama runs on your own server. It is free.'),
                       const SizedBox(height: 12),
                       _ollamaCard(),
                       ..._providers.map(_providerCard),
@@ -264,7 +295,9 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
                 Icon(Icons.link_off_outlined),
                 SizedBox(width: 8),
                 Expanded(
-                  child: Text('About Muse', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  child: Text('About Muse',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 ),
               ],
             ),
@@ -303,10 +336,10 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
         child: ListTile(
           leading: Icon(Icons.lock_outline),
           title: Text('Ollama — owner only'),
-          subtitle: Text(
-              'The server model is only for Yasir. Corpus, dictionary '
-              'and internet research work for you. For AI answers, '
-              'add your own free Gemini key below.'),
+          subtitle:
+              Text('The server model is only for Yasir. Corpus, dictionary '
+                  'and internet research work for you. For AI answers, '
+                  'add your own free Gemini key below.'),
           trailing: Chip(label: Text('Locked')),
         ),
       );
@@ -332,7 +365,8 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
     final bool active = _selected == id;
     final String keyMasked = p['key_masked']?.toString() ?? '';
     final String defaultModel = p['default_model']?.toString() ?? '';
-    final String guide = _guides[id] ?? 'Open the site below. Make a key. Copy it and paste it here.';
+    final String guide = _guides[id] ??
+        'Open the site below. Make a key. Copy it and paste it here.';
     final String keyUrl = p['key_url']?.toString() ?? '';
     final bool show = _showKey[id] ?? false;
     return Card(
@@ -352,7 +386,10 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
                         ? 'Key saved${keyMasked.isEmpty ? '' : ' ($keyMasked)'}. Tap to use it.'
                         : 'No key yet. Add your key below.',
               ),
-              trailing: Chip(label: Text(active ? 'In use' : (configured ? 'Key saved' : 'No key'))),
+              trailing: Chip(
+                  label: Text(active
+                      ? 'In use'
+                      : (configured ? 'Key saved' : 'No key'))),
               onTap: _busy != null ? null : () => _select(id),
             ),
             Text(guide),
@@ -371,10 +408,14 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
               decoration: InputDecoration(
                 labelText: 'AI key',
                 hintText: keyMasked.isEmpty ? null : 'Saved: $keyMasked',
-                helperText: keyMasked.isEmpty ? null : 'Paste it again if you want to save changes.',
+                helperText: keyMasked.isEmpty
+                    ? null
+                    : 'Paste it again if you want to save changes.',
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
-                  icon: Icon(show ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                  icon: Icon(show
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined),
                   tooltip: show ? 'Hide' : 'Show',
                   onPressed: () => setState(() => _showKey[id] = !show),
                 ),
@@ -387,7 +428,8 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
               enableSuggestions: false,
               decoration: InputDecoration(
                 labelText: 'Model name',
-                hintText: defaultModel.isEmpty ? null : 'Default: $defaultModel',
+                hintText:
+                    defaultModel.isEmpty ? null : 'Default: $defaultModel',
                 border: const OutlineInputBorder(),
               ),
             ),
@@ -399,14 +441,20 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
                 FilledButton.icon(
                   onPressed: _busy != null ? null : () => _save(p),
                   icon: _busy == '$id:save'
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.save_outlined),
                   label: const Text('Save'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy != null ? null : () => _test(p),
                   icon: _busy == '$id:test'
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.wifi_tethering_outlined),
                   label: const Text('Test'),
                 ),
@@ -420,7 +468,8 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
             ),
             if (_result[id] != null) ...<Widget>[
               const SizedBox(height: 10),
-              Text(_result[id]!, style: const TextStyle(fontStyle: FontStyle.italic)),
+              Text(_result[id]!,
+                  style: const TextStyle(fontStyle: FontStyle.italic)),
             ],
           ],
         ),

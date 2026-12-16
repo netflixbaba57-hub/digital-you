@@ -25,11 +25,17 @@ class _AdminScreenState extends State<AdminScreen> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     if (mounted) setState(() => _note = 'Loading training…');
     try {
-      final List<Map<String, dynamic>> items = await ApiService()
-          .adminTraining(q: _search.text.trim(), kind: _kind);
+      final List<Map<String, dynamic>> items =
+          await ApiService().adminTraining(q: _search.text.trim(), kind: _kind);
       if (!mounted) return;
       setState(() {
         _items = items;
@@ -52,8 +58,8 @@ class _AdminScreenState extends State<AdminScreen> {
             controller: _search,
             decoration: InputDecoration(
               labelText: 'Search user or content',
-              suffixIcon: IconButton(
-                  icon: const Icon(Icons.search), onPressed: _load),
+              suffixIcon:
+                  IconButton(icon: const Icon(Icons.search), onPressed: _load),
               border: const OutlineInputBorder(),
             ),
             onSubmitted: (_) => _load(),
@@ -61,7 +67,13 @@ class _AdminScreenState extends State<AdminScreen> {
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: <Widget>[
             for (final String k in <String>[
-              '', 'memory', 'brain', 'research', 'video', 'document', 'corpus'
+              '',
+              'memory',
+              'brain',
+              'research',
+              'video',
+              'document',
+              'corpus'
             ])
               ChoiceChip(
                 label: Text(k.isEmpty ? 'All' : k),
@@ -86,51 +98,71 @@ class _AdminScreenState extends State<AdminScreen> {
                         '${item['user']} • ${item['kind']} • ${item['date']}'),
                     subtitle: Text('${item['content']}',
                         maxLines: 4, overflow: TextOverflow.ellipsis),
-                    trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          IconButton(
-                            icon: const Icon(Icons.check_circle,
-                                color: Colors.green),
-                            tooltip: 'Approve (keep)',
-                            onPressed: () async {
-                              try {
-                                await ApiService().adminTrainingApprove(
-                                    '${item['table']}',
-                                    (item['id'] as num).toInt());
-                                if (ctx.mounted) {
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                      const SnackBar(
-                                          content: Text('Approved — kept.')));
-                                }
-                                await _load();
-                              } catch (e) {
-                                if (ctx.mounted) {
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                      SnackBar(content: Text('Approve failed: $e')));
-                                }
-                              }
-                            },
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline,
-                                color: Colors.red),
-                            tooltip: 'Reject / delete training',
-                            onPressed: () async {
-                              try {
-                                await ApiService().adminTrainingDelete(
-                                    '${item['table']}',
-                                    (item['id'] as num).toInt());
-                                await _load();
-                              } catch (e) {
-                                if (ctx.mounted) {
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                      SnackBar(content: Text('Delete failed: $e')));
-                                }
-                              }
-                            },
-                          ),
-                        ]),
+                    trailing:
+                        Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+                      IconButton(
+                        icon:
+                            const Icon(Icons.check_circle, color: Colors.green),
+                        tooltip: 'Approve (keep)',
+                        onPressed: () async {
+                          try {
+                            await ApiService().adminTrainingApprove(
+                                '${item['table']}',
+                                (item['id'] as num).toInt());
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(
+                                      content: Text('Approved — kept.')));
+                            }
+                            await _load();
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                                  content: Text('Approve failed: $e')));
+                            }
+                          }
+                        },
+                      ),
+                      IconButton(
+                        icon:
+                            const Icon(Icons.delete_outline, color: Colors.red),
+                        tooltip: 'Reject / delete training',
+                        onPressed: () async {
+                          final bool? yes = await showDialog<bool>(
+                            context: ctx,
+                            builder: (BuildContext d) => AlertDialog(
+                              title: const Text('Delete this training?'),
+                              content: Text('${item['content']}',
+                                  maxLines: 3, overflow: TextOverflow.ellipsis),
+                              actions: <Widget>[
+                                TextButton(
+                                    onPressed: () => Navigator.pop(d, false),
+                                    child: const Text('Cancel')),
+                                FilledButton(
+                                    onPressed: () => Navigator.pop(d, true),
+                                    child: const Text('Delete')),
+                              ],
+                            ),
+                          );
+                          if (yes != true) return;
+                          try {
+                            await ApiService().adminTrainingDelete(
+                                '${item['table']}',
+                                (item['id'] as num).toInt());
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(content: Text('Deleted.')));
+                            }
+                            await _load();
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                  SnackBar(content: Text('Delete failed: $e')));
+                            }
+                          }
+                        },
+                      ),
+                    ]),
                   ),
                 );
               },

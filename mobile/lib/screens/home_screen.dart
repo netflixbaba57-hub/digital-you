@@ -29,6 +29,8 @@ class _HomeScreenState extends State<HomeScreen> {
   String _status = 'Checking backend…';
   String _voiceStatus = 'Checking voice…';
   bool _listening = false;
+  bool _checked = false;
+  bool _micStarting = false;
   String? _lastTranscript;
   String? _lastReply;
   List<NotificationItem> _notifications = <NotificationItem>[];
@@ -64,15 +66,17 @@ class _HomeScreenState extends State<HomeScreen> {
       7 => const BrainScreen(),
       _ => const ConversationScreen(),
     };
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => page));
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
   Future<void> _checkStatus() async {
     final ok = await _api.healthCheck();
     if (!mounted) return;
     setState(() {
-      _status = ok ? 'Backend connected' : 'Backend not reachable — check Settings → Backend URL';
+      _checked = true;
+      _status = ok
+          ? 'Backend connected'
+          : 'Backend not reachable — check Settings → Servers';
     });
   }
 
@@ -83,7 +87,8 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() => _voiceStatus = s.label);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _voiceStatus = 'Voice status unknown — backend not reachable');
+      setState(
+          () => _voiceStatus = 'Voice status unknown — backend not reachable');
     }
   }
 
@@ -91,7 +96,8 @@ class _HomeScreenState extends State<HomeScreen> {
   /// queue, partial tasks). Ranking only — no push notifications.
   Future<void> _loadNotifications() async {
     try {
-      final List<NotificationItem> items = await _api.listNotifications(limit: 5);
+      final List<NotificationItem> items =
+          await _api.listNotifications(limit: 5);
       if (!mounted) return;
       setState(() {
         _notifications = items;
@@ -99,7 +105,8 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _notificationsError = 'Notifications unavailable — backend not reachable');
+      setState(() => _notificationsError =
+          'Notifications unavailable — backend not reachable');
     }
   }
 
@@ -108,11 +115,14 @@ class _HomeScreenState extends State<HomeScreen> {
       // Stop and transcribe.
       setState(() => _listening = false);
       try {
-        final Map<String, dynamic>? res = await _voice.stopRecordingAndVoiceChat();
+        final Map<String, dynamic>? res =
+            await _voice.stopRecordingAndVoiceChat();
         if (!mounted) return;
         if (res == null || (res['transcript'] as String? ?? '').isEmpty) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Nothing heard — try again, a little closer to the mic.')),
+            const SnackBar(
+                content: Text(
+                    'Nothing heard — try again, a little closer to the mic.')),
           );
           return;
         }
@@ -121,32 +131,42 @@ class _HomeScreenState extends State<HomeScreen> {
           _lastReply = res['reply'] as String?;
         });
         final String? audio = res['audio_base64'] as String?;
-        if (audio != null && audio.isNotEmpty) await _voice.playWavBase64(audio);
+        if (audio != null && audio.isNotEmpty) {
+          await _voice.playWavBase64(audio);
+        }
       } on VoiceUnavailableException catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
       } catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Voice error: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Voice error: $e')));
       }
       return;
     }
+    if (_micStarting) return;
+    setState(() {
+      _micStarting = true;
+      _listening = true; // instant feedback
+    });
     final bool started = await _voice.startRecording();
     if (!mounted) return;
+    setState(() => _micStarting = false);
     if (!started) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Microphone permission denied — allow it in Android Settings.')),
-      );
-      return;
+      setState(() => _listening = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_voice.lastStartError ??
+              'Microphone permission denied — allow it in Android Settings.')));
     }
-    setState(() => _listening = true);
   }
 
   Future<void> _cancelRecording() async {
+    setState(() => _listening = false);
     await _voice.stopRecordingAndVoiceChat(cancelled: true);
     if (!mounted) return;
-    setState(() => _listening = false);
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Recording cancelled.')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Recording cancelled.')));
   }
 
   @override
@@ -165,25 +185,32 @@ class _HomeScreenState extends State<HomeScreen> {
             // Phase 10: offline banner — when the backend is unreachable
             // the app says so plainly and keeps showing whatever local /
             // cached data it already has instead of a blank screen.
-            if (!_status.startsWith('Backend connected'))
+            if (_checked && !_status.startsWith('Backend connected'))
               Card(
-                color: Colors.orange.shade100,
+                color: Theme.of(context).colorScheme.errorContainer,
                 child: const ListTile(
                   leading: Icon(Icons.wifi_off, color: Colors.orange),
                   title: Text('Offline — backend not reachable'),
-                  subtitle: Text('You are offline. Chat, voice and new learning need the backend on your PC. Saved memories and videos already on this phone stay visible.'),
+                  subtitle: Text(
+                      'You are offline. Chat, voice and new learning need the backend on your PC. Saved memories and videos already on this phone stay visible.'),
                 ),
               ),
-            if (!_status.startsWith('Backend connected')) const SizedBox(height: 8),
+            if (_checked && !_status.startsWith('Backend connected'))
+              const SizedBox(height: 8),
             Card(
               child: ListTile(
                 leading: Icon(
-                  _status.startsWith('Backend connected') ? Icons.check_circle : Icons.cloud_off,
-                  color: _status.startsWith('Backend connected') ? Colors.green : Colors.orange,
+                  _status.startsWith('Backend connected')
+                      ? Icons.check_circle
+                      : Icons.cloud_off,
+                  color: _status.startsWith('Backend connected')
+                      ? Colors.green
+                      : Colors.orange,
                 ),
                 title: Text(_status),
                 subtitle: Text('Backend: ${_api.baseUrl}'),
-                trailing: IconButton(icon: const Icon(Icons.refresh), onPressed: _checkStatus),
+                trailing: IconButton(
+                    icon: const Icon(Icons.refresh), onPressed: _checkStatus),
               ),
             ),
             const SizedBox(height: 8),
@@ -191,8 +218,10 @@ class _HomeScreenState extends State<HomeScreen> {
               child: ListTile(
                 leading: const Icon(Icons.mic),
                 title: Text(_voiceStatus),
-                subtitle: const Text('Speech: Whisper (PC) • Voice replies: Piper (PC)'),
-                trailing: IconButton(icon: const Icon(Icons.refresh), onPressed: _checkVoice),
+                subtitle: const Text(
+                    'Speech: Whisper (PC) • Voice replies: Piper (PC)'),
+                trailing: IconButton(
+                    icon: const Icon(Icons.refresh), onPressed: _checkVoice),
               ),
             ),
             const SizedBox(height: 8),
@@ -203,8 +232,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   ListTile(
                     leading: const Icon(Icons.notifications),
                     title: const Text('Notifications'),
-                    subtitle: Text(_notificationsError ?? (_notifications.isEmpty ? 'Nothing needs your attention.' : 'Ranked by priority — reminders, responder queue, tasks.')),
-                    trailing: IconButton(icon: const Icon(Icons.refresh), onPressed: _loadNotifications),
+                    subtitle: Text(_notificationsError ??
+                        (_notifications.isEmpty
+                            ? 'Nothing needs your attention.'
+                            : 'Ranked by priority — reminders, responder queue, tasks.')),
+                    trailing: IconButton(
+                        icon: const Icon(Icons.refresh),
+                        onPressed: _loadNotifications),
                   ),
                   if (_notifications.isNotEmpty)
                     ..._notifications.map((NotificationItem n) => ListTile(
@@ -216,9 +250,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                     : Icons.task_alt,
                             size: 20,
                           ),
-                          title: Text(n.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          title: Text(n.title,
+                              maxLines: 2, overflow: TextOverflow.ellipsis),
                           subtitle: n.detail == null ? null : Text(n.detail!),
-                          trailing: Chip(label: Text(n.priority), visualDensity: VisualDensity.compact),
+                          trailing: Chip(
+                              label: Text(n.priority),
+                              visualDensity: VisualDensity.compact),
                         )),
                 ],
               ),
@@ -232,7 +269,9 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(height: 8),
             Center(
-              child: Text(_listening ? 'Listening… tap the mic again to stop' : 'Tap the mic to talk'),
+              child: Text(_listening
+                  ? 'Listening… tap the mic again to stop'
+                  : 'Tap the mic to talk'),
             ),
             if (_listening) ...<Widget>[
               const SizedBox(height: 8),
@@ -269,18 +308,37 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
             const SizedBox(height: 24),
-            const Text('Quick actions', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text('Quick actions',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: <Widget>[
-                ActionChip(label: const Text('Ask something'), avatar: const Icon(Icons.chat, size: 18), onPressed: () => _go(1)),
-                ActionChip(label: const Text('Teach me'), avatar: const Icon(Icons.school, size: 18), onPressed: () => _go(2)),
-                ActionChip(label: const Text('Learn a video'), avatar: const Icon(Icons.video_call, size: 18), onPressed: () => _go(3)),
-                ActionChip(label: const Text('Link your apps'), avatar: const Icon(Icons.hub, size: 18), onPressed: () => _go(4)),
-                ActionChip(label: const Text('My Brain'), avatar: const Icon(Icons.psychology, size: 18), onPressed: () => _go(7)),
-                ActionChip(label: const Text('Server tools'), avatar: const Icon(Icons.build, size: 18), onPressed: () => _go(6)),
+                ActionChip(
+                    label: const Text('Ask something'),
+                    avatar: const Icon(Icons.chat, size: 18),
+                    onPressed: () => _go(1)),
+                ActionChip(
+                    label: const Text('Teach me'),
+                    avatar: const Icon(Icons.school, size: 18),
+                    onPressed: () => _go(2)),
+                ActionChip(
+                    label: const Text('Learn a video'),
+                    avatar: const Icon(Icons.video_call, size: 18),
+                    onPressed: () => _go(3)),
+                ActionChip(
+                    label: const Text('Link your apps'),
+                    avatar: const Icon(Icons.hub, size: 18),
+                    onPressed: () => _go(4)),
+                ActionChip(
+                    label: const Text('My Brain'),
+                    avatar: const Icon(Icons.psychology, size: 18),
+                    onPressed: () => _go(7)),
+                ActionChip(
+                    label: const Text('Server tools'),
+                    avatar: const Icon(Icons.build, size: 18),
+                    onPressed: () => _go(6)),
               ],
             ),
             const SizedBox(height: 24),
@@ -290,7 +348,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 title: Text('Phase 3 — Voice control'),
                 subtitle: Text(
                   'Tap the mic and speak. Digital You will answer and speak the reply. '
-                  'No wake word yet (openWakeWord is optional, not bundled), '
+                  'Wake word is push-to-listen in chat (+ menu), not always-on, '
                   'and no cloud service is used for voice.',
                 ),
               ),

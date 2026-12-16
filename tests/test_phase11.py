@@ -5,7 +5,7 @@ The healthcheck script (backend/scripts/healthcheck.py) is stdlib-only
 and talks real HTTP, so these tests serve canned JSON from a tiny
 local HTTP server in a thread — deterministic, no Ollama / voice
 tools / real accounts needed. One test also checks the real backend
-reports v1.1.0 / phase "11" via TestClient, like the earlier phases.
+reports v1.4.2 / phase "11" via TestClient, like the earlier phases.
 """
 
 import json
@@ -33,9 +33,9 @@ client = TestClient(app)
 REPO = Path(__file__).resolve().parents[1]
 
 GOOD_BODIES = {
-    "/health": {"status": "ok", "app": "digital-you", "version": "1.1.0"},
+    "/health": {"status": "ok", "app": "digital-you", "version": "1.4.2"},
     "/api/status": {
-        "version": "1.1.0",
+        "version": "1.4.2",
         "phase": "11",
         "ollama_reachable": True,
         "ollama_model": "llama3.1:8b",
@@ -95,9 +95,9 @@ def _make_server(bodies):
 
 def test_status_reports_v1_1_0_phase_11():
     body = client.get("/api/status").json()
-    assert body["version"] == "1.1.0"
+    assert body["version"] == "1.4.2"
     assert body["phase"] == "11"
-    assert client.get("/health").json()["version"] == "1.1.0"
+    assert client.get("/health").json()["version"] == "1.4.2"
 
 
 def test_healthcheck_all_pass_on_healthy_backend():

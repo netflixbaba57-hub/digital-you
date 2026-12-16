@@ -22,9 +22,13 @@ class _ResearchScreenState extends State<ResearchScreen> {
   String? _paper;
   int? _paperId;
   List<dynamic> _papers = <dynamic>[];
+  final ScrollController _scroll = ScrollController();
 
   @override
-  void initState() { super.initState(); _loadPapers(); }
+  void initState() {
+    super.initState();
+    _loadPapers();
+  }
 
   Future<void> _loadPapers() async {
     try {
@@ -40,7 +44,7 @@ class _ResearchScreenState extends State<ResearchScreen> {
           const SnackBar(content: Text('Write a research topic first.')));
       return;
     }
-    setState(() { _busy = true; _paper = null; });
+    setState(() => _busy = true); // keep old paper until the new one lands
     try {
       final Map<String, dynamic> res = await _api.research(topic, _depth);
       if (!mounted) return;
@@ -52,8 +56,8 @@ class _ResearchScreenState extends State<ResearchScreen> {
       await _loadPapers();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Research failed: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Research failed: $e')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -61,7 +65,11 @@ class _ResearchScreenState extends State<ResearchScreen> {
   }
 
   @override
-  void dispose() { _topic.dispose(); super.dispose(); }
+  void dispose() {
+    _topic.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
 
   Future<void> _sharePdf(int id, String topic) async {
     setState(() => _pdfBusy = true);
@@ -77,8 +85,8 @@ class _ResearchScreenState extends State<ResearchScreen> {
       ));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('PDF failed: ${ApiService.friendlyError(e)}')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('PDF failed: ${ApiService.friendlyError(e)}')));
       }
     } finally {
       if (mounted) setState(() => _pdfBusy = false);
@@ -93,90 +101,118 @@ class _ResearchScreenState extends State<ResearchScreen> {
           IconButton(
             icon: const Icon(Icons.share),
             tooltip: 'Share paper',
-            onPressed: () => SharePlus.instance.share(
-                ShareParams(text: _paper!, subject: 'Research: ${_topic.text}')),
+            onPressed: () async {
+              try {
+                await SharePlus.instance.share(ShareParams(
+                    text: _paper!, subject: 'Research: ${_topic.text}'));
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Could not share: $e')));
+                }
+              }
+            },
           ),
       ]),
-      body: ListView(padding: const EdgeInsets.all(16), children: <Widget>[
-        const Text('Write a topic. I will search the internet and make '
-            'a proper research paper with sources.'),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _topic,
-          decoration: const InputDecoration(
-              labelText: 'Research topic',
-              hintText: 'e.g. MikroTik queue best practice',
-              border: OutlineInputBorder()),
-          onSubmitted: (_) => _run(),
-        ),
-        const SizedBox(height: 8),
-        Row(children: <Widget>[
-          ChoiceChip(label: const Text('Quick'), selected: _depth == 'quick',
-              onSelected: (_) => setState(() => _depth = 'quick')),
-          const SizedBox(width: 8),
-          ChoiceChip(label: const Text('Deep'), selected: _depth == 'deep',
-              onSelected: (_) => setState(() => _depth = 'deep')),
-          const Spacer(),
-          FilledButton.icon(
-            onPressed: _busy ? null : _run,
-            icon: _busy
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.search),
-            label: Text(_busy ? 'Researching…' : 'Make paper'),
-          ),
-        ]),
-        if (_paper != null) ...<Widget>[
-          const SizedBox(height: 16),
-          if (_paperId != null)
-            FilledButton.icon(
-              onPressed: _pdfBusy
-                  ? null
-                  : () => _sharePdf(_paperId!, _topic.text.trim()),
-              icon: _pdfBusy
-                  ? const SizedBox(width: 16, height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.picture_as_pdf_outlined),
-              label: const Text('Download / share PDF'),
+      body: ListView(
+          controller: _scroll,
+          padding: const EdgeInsets.all(16),
+          children: <Widget>[
+            const Text('Write a topic. I will search the internet and make '
+                'a proper research paper with sources.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _topic,
+              decoration: const InputDecoration(
+                  labelText: 'Research topic',
+                  hintText: 'e.g. MikroTik queue best practice',
+                  border: OutlineInputBorder()),
+              onSubmitted: (_) => _run(),
             ),
-          const SizedBox(height: 12),
-          SelectableText(_paper!),
-        ],
-        if (_papers.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 24),
-          const Text('Saved papers',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          ..._papers.map((dynamic p) => ListTile(
-                leading: const Icon(Icons.article_outlined),
-                title: Text((p as Map<String, dynamic>)['topic']?.toString() ?? ''),
-                subtitle: Text(p['created_at']?.toString() ?? ''),
-                trailing: IconButton(
-                  icon: const Icon(Icons.picture_as_pdf_outlined),
-                  tooltip: 'Download / share PDF',
+            const SizedBox(height: 8),
+            Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  ChoiceChip(
+                      label: const Text('Quick'),
+                      selected: _depth == 'quick',
+                      onSelected: (_) => setState(() => _depth = 'quick')),
+                  ChoiceChip(
+                      label: const Text('Deep'),
+                      selected: _depth == 'deep',
+                      onSelected: (_) => setState(() => _depth = 'deep')),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _run,
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.search),
+                    label: Text(_busy ? 'Researching…' : 'Make paper'),
+                  ),
+                ]),
+            if (_paper != null) ...<Widget>[
+              const SizedBox(height: 16),
+              if (_paperId != null)
+                FilledButton.icon(
                   onPressed: _pdfBusy
                       ? null
-                      : () => _sharePdf((p['id'] as num).toInt(),
-                          p['topic']?.toString() ?? 'Research'),
+                      : () => _sharePdf(_paperId!, _topic.text.trim()),
+                  icon: _pdfBusy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('Download / share PDF'),
                 ),
-                onTap: () async {
-                  try {
-                    final Map<String, dynamic> full =
-                        await _api.researchPaper((p['id'] as num).toInt());
-                    if (mounted) {
-                      setState(() {
-                        _paper = full['paper_markdown'] as String?;
-                        _paperId = (p['id'] as num).toInt();
-                      });
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Could not open paper: $e')));
-                    }
-                  }
-                },
-              )),
-        ],
-      ]),
+              const SizedBox(height: 12),
+              SelectableText(_paper!),
+            ],
+            if (_papers.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 24),
+              const Text('Saved papers',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+              ..._papers.map((dynamic p) => ListTile(
+                    leading: const Icon(Icons.article_outlined),
+                    title: Text(
+                        (p as Map<String, dynamic>)['topic']?.toString() ?? ''),
+                    subtitle: Text(p['created_at']?.toString() ?? ''),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      tooltip: 'Download / share PDF',
+                      onPressed: _pdfBusy
+                          ? null
+                          : () => _sharePdf((p['id'] as num).toInt(),
+                              p['topic']?.toString() ?? 'Research'),
+                    ),
+                    onTap: () async {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('Opening paper…'),
+                          duration: Duration(seconds: 1)));
+                      try {
+                        final Map<String, dynamic> full =
+                            await _api.researchPaper((p['id'] as num).toInt());
+                        if (mounted) {
+                          setState(() {
+                            _paper = full['paper_markdown'] as String?;
+                            _paperId = (p['id'] as num).toInt();
+                          });
+                          if (_scroll.hasClients) _scroll.jumpTo(0);
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text('Could not open paper: $e')));
+                        }
+                      }
+                    },
+                  )),
+            ],
+          ]),
     );
   }
 }

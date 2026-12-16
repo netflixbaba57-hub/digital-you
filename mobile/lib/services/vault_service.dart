@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -22,7 +23,8 @@ class VaultService {
 
   String get _key => 'vault_${username.toLowerCase()}';
 
-  List<int> _derive(String master, String salt, int iter, String purpose) {
+  static List<int> _derive(
+      String master, String salt, int iter, String purpose) {
     List<int> bytes = utf8.encode('$purpose:$salt:$master');
     for (int i = 0; i < iter; i++) {
       bytes = sha256.convert(bytes).bytes;
@@ -30,18 +32,21 @@ class VaultService {
     return bytes;
   }
 
-  enc.Key _encKey(String m, String s, int i) =>
+  static enc.Key _encKey(String m, String s, int i) =>
       enc.Key.fromBase64(base64Encode(_derive(m, s, i, 'enc')));
 
-  String _mac(String m, String s, int i, String iv, String data) =>
+  static String _mac(String m, String s, int i, String iv, String data) =>
       base64Encode(Hmac(sha256, _derive(m, s, i, 'mac'))
           .convert(utf8.encode('$s.$iv.$data'))
           .bytes);
 
-  bool _macOk(String master, Map<String, dynamic> box) {
-    final String expected = _mac(master, box['salt'] as String,
+  static bool _macOk(String master, Map<String, dynamic> box) {
+    final String expected = _mac(
+        master,
+        box['salt'] as String,
         (box['iter'] as num?)?.toInt() ?? _iterations,
-        box['iv'] as String, box['data'] as String);
+        box['iv'] as String,
+        box['data'] as String);
     final String actual = box['mac'] as String? ?? '';
     if (expected.length != actual.length) return false;
     int diff = 0;
@@ -70,20 +75,10 @@ class VaultService {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String? raw = prefs.getString(_key);
     if (raw == null) return <Map<String, String>>[];
+    // 100k-round KDF runs off the UI isolate: no frozen screen.
+    final String? plain = await Isolate.run(() => _decodeBox(master, raw));
+    if (plain == null) return null;
     try {
-      final Map<String, dynamic> box =
-          jsonDecode(raw) as Map<String, dynamic>;
-      final bool v2 = (box['v'] as num?)?.toInt() == 2;
-      if (v2 && !_macOk(master, box)) return null;
-      final enc.Key key = v2
-          ? _encKey(master, box['salt'] as String,
-              (box['iter'] as num?)?.toInt() ?? _iterations)
-          : enc.Key.fromBase64(base64Encode(
-              _legacyDerive(master, box['salt'] as String)));
-      final String plain =
-          enc.Encrypter(enc.AES(key, mode: enc.AESMode.cbc)).decrypt64(
-              box['data'] as String,
-              iv: enc.IV.fromBase64(box['iv'] as String));
       final List<dynamic> list = jsonDecode(plain) as List<dynamic>;
       return list
           .map((dynamic e) => Map<String, String>.from(e as Map))
@@ -93,7 +88,7 @@ class VaultService {
     }
   }
 
-  List<int> _legacyDerive(String master, String salt) {
+  static List<int> _legacyDerive(String master, String salt) {
     List<int> bytes = utf8.encode('$salt:$master');
     for (int i = 0; i < _legacyIterations; i++) {
       bytes = sha256.convert(bytes).bytes;
@@ -120,26 +115,48 @@ class VaultService {
     return true;
   }
 
-  Future<void> _write(String master, List<Map<String, String>> entries) async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
+  static String? _decodeBox(String master, String raw) {
+    try {
+      final Map<String, dynamic> box = jsonDecode(raw) as Map<String, dynamic>;
+      final bool v2 = (box['v'] as num?)?.toInt() == 2;
+      if (v2 && !_macOk(master, box)) return null;
+      final enc.Key key = v2
+          ? _encKey(master, box['salt'] as String,
+              (box['iter'] as num?)?.toInt() ?? _iterations)
+          : enc.Key.fromBase64(
+              base64Encode(_legacyDerive(master, box['salt'] as String)));
+      return enc.Encrypter(enc.AES(key, mode: enc.AESMode.cbc)).decrypt64(
+          box['data'] as String,
+          iv: enc.IV.fromBase64(box['iv'] as String));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _buildBox(String master, String entriesJson) {
     final Random rng = Random.secure();
     final String salt =
         base64Encode(List<int>.generate(16, (_) => rng.nextInt(256)));
     final enc.IV iv = enc.IV.fromSecureRandom(16);
     final String data = enc.Encrypter(
             enc.AES(_encKey(master, salt, _iterations), mode: enc.AESMode.cbc))
-        .encrypt(jsonEncode(entries), iv: iv)
+        .encrypt(entriesJson, iv: iv)
         .base64;
-    final bool ok = await prefs.setString(
-        _key,
-        jsonEncode(<String, Object>{
-          'v': 2,
-          'salt': salt,
-          'iter': _iterations,
-          'iv': iv.base64,
-          'data': data,
-          'mac': _mac(master, salt, _iterations, iv.base64, data),
-        }));
+    return jsonEncode(<String, Object>{
+      'v': 2,
+      'salt': salt,
+      'iter': _iterations,
+      'iv': iv.base64,
+      'data': data,
+      'mac': _mac(master, salt, _iterations, iv.base64, data),
+    });
+  }
+
+  Future<void> _write(String master, List<Map<String, String>> entries) async {
+    final String entriesJson = jsonEncode(entries);
+    final String box = await Isolate.run(() => _buildBox(master, entriesJson));
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final bool ok = await prefs.setString(_key, box);
     if (!ok) throw StateError('Could not save the vault on this phone.');
   }
 }

@@ -35,18 +35,24 @@ class NotificationService {
       List<Map<String, dynamic>> reminders) async {
     await init();
     if (!_ready) return;
+    // Drop alerts for reminders that were deleted/done on the server.
+    try {
+      await _plugin.cancelAll();
+    } catch (_) {}
     for (final Map<String, dynamic> r in reminders) {
       final DateTime? when = DateTime.tryParse(r['remind_at'] as String? ?? '');
       if (when == null || when.isBefore(DateTime.now())) continue;
       try {
         await _plugin.zonedSchedule(
-          id: (r['id'] as num?)?.toInt() ?? when.millisecondsSinceEpoch % 100000,
+          id: (r['id'] as num?)?.toInt() ??
+              when.millisecondsSinceEpoch % 100000,
           title: 'Digital You reminder',
           body: r['text'] as String? ?? 'Reminder',
           scheduledDate: tz.TZDateTime.from(when, tz.local),
           notificationDetails: const NotificationDetails(
             android: AndroidNotificationDetails(
-              'reminders', 'Reminders',
+              'reminders',
+              'Reminders',
               channelDescription: 'Digital You reminders',
               importance: Importance.high,
               priority: Priority.high,

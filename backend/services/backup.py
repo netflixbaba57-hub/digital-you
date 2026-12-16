@@ -52,6 +52,10 @@ from services.tasks import (
     schedule_reminder,
 )
 from services.video import list_videos
+from services.auth_users import current_user_id
+
+def _uid():
+    return current_user_id.get()
 
 BACKUP_FORMAT = "digital-you-backup"
 BACKUP_VERSION = "1.0.0"
@@ -119,6 +123,8 @@ def build_backup() -> dict:
                 "created_at": m.get("created_at"),
             }
             for m in list_memories(limit=10000)
+            if not str(m.get("source") or "").startswith("corpus:")
+            and m.get("user_id") == _uid()
         ],
         "personality_samples": [s["content"] for s in list_samples(limit=10000)],
         "personality_profile": get_profile(),
@@ -195,11 +201,15 @@ def import_backup(payload: dict, confirm: bool) -> dict:
     for mem in payload.get("memories") or []:
         if not isinstance(mem, dict) or not str(mem.get("content") or "").strip():
             continue
-        result = add_memory(
-            mem.get("category") or "personal",
-            str(mem["content"]),
-            mem.get("source"),
-        )
+        try:
+            result = add_memory(
+                mem.get("category") or "personal",
+                str(mem["content"])[:10000],
+                mem.get("source"),
+            )
+        except ValueError:
+            counts["memories_merged"] += 0
+            continue
         if result.get("duplicate"):
             counts["memories_merged"] += 1
         else:
@@ -250,36 +260,57 @@ def import_backup(payload: dict, confirm: bool) -> dict:
 
 
 def erase_all_data(confirm: bool) -> dict:
-    """Delete every row of local user data. Requires confirm=True.
-
-    Returns per-table counts. The erase is then audit-logged as the
-    only remaining security_audit row (a record that an erase happened).
-    Uploaded video/document files are deleted too.
-    """
+    """Delete THIS user's data only. Other users and the shared
+    corpus (user_id=0, source corpus:*) are never touched.
+    Requires confirm=True."""
     if not confirm:
         raise ValueError("erase requires confirm=true — nothing was deleted")
     init_db()
+    uid = _uid()
     counts: dict[str, int] = {}
+    # Own video files first (filenames from own rows only).
+    try:
+        from services.video import video_dir
+        for v in list_videos(limit=10000):
+            (video_dir() / Path(v["filename"]).name).unlink(missing_ok=True)
+    except Exception:
+        pass
     with get_connection() as conn:
         for table in _ERASE_TABLES:
-            cur = conn.execute(f"DELETE FROM {table}")
+            if table == "memories":
+                cur = conn.execute(
+                    "DELETE FROM memories WHERE user_id = ?"
+                    " AND NOT (user_id = 0 AND source LIKE 'corpus:%')", (uid,))
+            elif table == "responder_settings":
+                cur = conn.execute(
+                    "DELETE FROM responder_settings WHERE user_id = ?", (uid,))
+            else:
+                cur = conn.execute(
+                    f"DELETE FROM {table} WHERE user_id = ?", (uid,))
             counts[table] = cur.rowcount
+        # Extra per-user tables not in the legacy list.
+        for table in ("conversations", "conversation_threads",
+                      "brain_feedback", "knowledge_gaps", "expenses",
+                      "customers", "customer_orders", "inventory",
+                      "appointments", "meetings", "health_records",
+                      "research_papers", "user_settings"):
+            try:
+                cur = conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (uid,))
+                counts[table] = cur.rowcount
+            except Exception:
+                pass
         conn.commit()
-    # Uploaded files (videos + documents) live under storage/.
-    for sub in ("videos", "documents", "uploads"):
-        target = Path(settings.storage_dir) / sub
+    # Own generated/research/attachment files only — never global dirs.
+    import shutil
+    for sub in ("generated_docs", "research", "attachments"):
+        target = Path(settings.storage_dir) / sub / str(uid)
         if target.exists():
-            for f in target.iterdir():
-                if f.is_file():
-                    try:
-                        f.unlink()
-                    except OSError:
-                        pass
-    # Tokens are credentials, not user data — they are NOT deleted by
-    # erase (the user removes them explicitly). The key file stays too.
+            shutil.rmtree(target, ignore_errors=True)
+    from services.memory_service import _invalidate_index
+    _invalidate_index()
     security.invalidate_caches()
-    security.log_security_event("data_erased", f"tables cleared: {len(_ERASE_TABLES)}")
-    return {"deleted": counts, "note": "All local user data was deleted. Tokens and the encryption key were kept — delete them explicitly in Settings if you want a full reset."}
+    security.log_security_event("data_erased", f"tables cleared: {len(counts)}")
+    return {"deleted": counts, "note": "Your own data was deleted. Other users and the shared corpus were not touched. Tokens and the encryption key were kept."}
 
 
 def data_counts() -> dict:
@@ -289,7 +320,15 @@ def data_counts() -> dict:
     with get_connection() as conn:
         for table in ("memories", "personality_samples", "videos", "documents", "scheduled_reminders"):
             try:
-                row = conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()
+                if table == "memories":
+                    row = conn.execute(
+                        "SELECT COUNT(*) AS n FROM memories WHERE user_id = ?"
+                        " AND NOT (user_id = 0 AND source LIKE 'corpus:%')",
+                        (_uid(),)).fetchone()
+                else:
+                    row = conn.execute(
+                        f"SELECT COUNT(*) AS n FROM {table} WHERE user_id = ?",
+                        (_uid(),)).fetchone()
                 counts[table] = int(row["n"])
             except Exception:  # noqa: BLE001 - a missing table counts as 0
                 counts[table] = 0

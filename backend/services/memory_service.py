@@ -292,6 +292,7 @@ def list_memories(category: str | None = None, limit: int = 100, q: str | None =
     scoring at least ``MEMORY_SEARCH_THRESHOLD`` are returned, each with
     a ``score`` field. Without ``q``, newest first (old behaviour).
     """
+    limit = max(1, min(int(limit), 10000))
     init_db()
     if q and q.strip():
         return search_memories(q, category=category, limit=limit)
@@ -317,6 +318,7 @@ def search_memories(query: str, category: str | None = None, limit: int = 10) ->
     qsparse = embed_sparse(query)
     if not qsparse:
         return []
+    limit = max(1, min(int(limit), 500))
     threshold = settings.memory_search_threshold
     uid = current_user_id.get()
     with get_connection() as conn:

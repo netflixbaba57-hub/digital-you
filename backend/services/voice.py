@@ -45,6 +45,7 @@ ALLOWED_EXTENSIONS = {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm"}
 # Cached model instances (loaded lazily, once per process).
 _whisper_model = None
 _piper_voice = None
+_piper_voices: dict = {}
 
 
 def ffmpeg_available() -> bool:
@@ -300,8 +301,11 @@ def speak_text(text: str, lang: str | None = None) -> tuple[bytes | None, str | 
 
     global _piper_voice
     try:
-        if _piper_voice is None:
-            _piper_voice = PiperVoice.load(str(model_path))
+        # Cache per model file: Urdu request must not reuse the
+        # already-loaded English voice (and vice versa).
+        if str(model_path) not in _piper_voices:
+            _piper_voices[str(model_path)] = PiperVoice.load(str(model_path))
+        _piper_voice = _piper_voices[str(model_path)]
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wf:
             wf.setnchannels(1)

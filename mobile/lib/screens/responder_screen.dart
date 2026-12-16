@@ -57,15 +57,23 @@ class _ResponderScreenState extends State<ResponderScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final ResponderSettings settings = await _api.getResponderSettings();
-      final List<ResponderInboxItem> inbox = await _api.listResponderInbox();
-      final List<ResponderHistoryEntry> history = await _api.listResponderHistory();
+      final List<Object> all = await Future.wait<Object>(<Future<Object>>[
+        _api.getResponderSettings(),
+        _api.listResponderInbox(),
+        _api.listResponderHistory(),
+      ]);
+      final ResponderSettings settings = all[0] as ResponderSettings;
+      final List<ResponderInboxItem> inbox = all[1] as List<ResponderInboxItem>;
+      final List<ResponderHistoryEntry> history =
+          all[2] as List<ResponderHistoryEntry>;
       if (!mounted) return;
       setState(() {
         _settings = settings;
@@ -84,7 +92,8 @@ class _ResponderScreenState extends State<ResponderScreen> {
 
   Future<void> _setMode(String mode) async {
     try {
-      final ResponderSettings settings = await _api.updateResponderSettings(mode: mode);
+      final ResponderSettings settings =
+          await _api.updateResponderSettings(mode: mode);
       if (!mounted) return;
       setState(() {
         _settings = settings;
@@ -105,7 +114,8 @@ class _ResponderScreenState extends State<ResponderScreen> {
       next.remove(category);
     }
     try {
-      final ResponderSettings settings = await _api.updateResponderSettings(allowedCategories: next);
+      final ResponderSettings settings =
+          await _api.updateResponderSettings(allowedCategories: next);
       if (!mounted) return;
       setState(() => _settings = settings);
     } catch (e) {
@@ -122,12 +132,13 @@ class _ResponderScreenState extends State<ResponderScreen> {
       return;
     }
     try {
-      await _api.addResponderInbox(_testPlatform, sender, message, senderCategory: _testCategory);
+      await _api.addResponderInbox(_testPlatform, sender, message,
+          senderCategory: _testCategory);
       _senderController.clear();
       _messageController.clear();
       if (!mounted) return;
       setState(() => _notice = 'Test message added to the inbox.');
-      await _load();
+      await _load(silent: true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _notice = 'Could not add message: $e');
@@ -137,7 +148,7 @@ class _ResponderScreenState extends State<ResponderScreen> {
   Future<void> _decide(int id) async {
     try {
       await _api.decideResponderInbox(id);
-      await _load();
+      await _load(silent: true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _notice = 'Decide failed: $e');
@@ -145,22 +156,41 @@ class _ResponderScreenState extends State<ResponderScreen> {
   }
 
   Future<void> _approve(int id) async {
+    final bool? yes = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Approve and send?'),
+        content:
+            const Text('This reply will be sent now through the linked app.'),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Send')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    if (mounted) setState(() => _notice = 'Sending…');
     try {
       await _api.approveResponderInbox(id);
       if (!mounted) return;
-      setState(() => _notice = 'Approved and sent (via the platform — see history).');
-      await _load();
+      setState(() =>
+          _notice = 'Approved and sent (via the platform — see history).');
+      await _load(silent: true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _notice = 'Send was blocked: $e');
-      await _load();
+      await _load(silent: true);
     }
   }
 
   Future<void> _reject(int id) async {
     try {
       await _api.rejectResponderInbox(id);
-      await _load();
+      await _load(silent: true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _notice = 'Reject failed: $e');
@@ -172,12 +202,29 @@ class _ResponderScreenState extends State<ResponderScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('AI responder'),
-        actions: <Widget>[IconButton(icon: const Icon(Icons.refresh), onPressed: _load)],
+        actions: <Widget>[
+          IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Refresh',
+              onPressed: () => _load(silent: true))
+        ],
       ),
       body: _loading
           ? const SkeletonList()
           : _error != null
-              ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
+              ? Center(
+                  child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(_error!, textAlign: TextAlign.center),
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                                onPressed: _load,
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('Try again')),
+                          ])))
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: <Widget>[
@@ -189,63 +236,92 @@ class _ResponderScreenState extends State<ResponderScreen> {
                     ),
                     const SizedBox(height: 12),
                     if (_notice != null) ...<Widget>[
-                      Text(_notice!, style: const TextStyle(fontStyle: FontStyle.italic)),
+                      Text(_notice!,
+                          style: const TextStyle(fontStyle: FontStyle.italic)),
                       const SizedBox(height: 12),
                     ],
-                    const Text('Mode', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const Text('Mode',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     DropdownButton<String>(
                       value: _settings?.mode ?? 'manual',
                       isExpanded: true,
                       items: _modeHelp.entries
-                          .map((MapEntry<String, String> e) => DropdownMenuItem<String>(value: e.key, child: Text(e.value)))
+                          .map((MapEntry<String, String> e) =>
+                              DropdownMenuItem<String>(
+                                  value: e.key, child: Text(e.value)))
                           .toList(),
                       onChanged: (String? v) {
                         if (v != null) _setMode(v);
                       },
                     ),
                     const SizedBox(height: 12),
-                    const Text('Allowed contacts for routine auto-replies', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const Text('Allowed contacts for routine auto-replies',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
                     ...<String>['family', 'work', 'friends'].map(
                       (String c) => CheckboxListTile(
                         title: Text(c),
-                        value: _settings?.allowedCategories.contains(c) ?? false,
+                        value:
+                            _settings?.allowedCategories.contains(c) ?? false,
                         onChanged: (bool? v) => _toggleCategory(c, v ?? false),
                       ),
                     ),
-                    const Text('Unknown senders never get an auto-reply.', style: TextStyle(fontSize: 12)),
+                    const Text('Unknown senders never get an auto-reply.',
+                        style: TextStyle(fontSize: 12)),
                     const SizedBox(height: 16),
-                    const Text('Test an incoming message', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                    const Text('Simulated inbox — real messages arrive through the Phase 7 connectors.', style: TextStyle(fontSize: 12)),
+                    const Text('Test an incoming message',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
+                    const Text(
+                        'Simulated inbox — real messages arrive through the Phase 7 connectors.',
+                        style: TextStyle(fontSize: 12)),
                     const SizedBox(height: 8),
                     DropdownButton<String>(
                       value: _testPlatform,
                       isExpanded: true,
                       items: const <DropdownMenuItem<String>>[
-                        DropdownMenuItem<String>(value: 'telegram', child: Text('Telegram')),
-                        DropdownMenuItem<String>(value: 'whatsapp', child: Text('WhatsApp')),
-                        DropdownMenuItem<String>(value: 'gmail', child: Text('Gmail')),
-                        DropdownMenuItem<String>(value: 'messenger', child: Text('Messenger')),
-                        DropdownMenuItem<String>(value: 'instagram', child: Text('Instagram')),
+                        DropdownMenuItem<String>(
+                            value: 'telegram', child: Text('Telegram')),
+                        DropdownMenuItem<String>(
+                            value: 'whatsapp', child: Text('WhatsApp')),
+                        DropdownMenuItem<String>(
+                            value: 'gmail', child: Text('Gmail')),
+                        DropdownMenuItem<String>(
+                            value: 'messenger', child: Text('Messenger')),
+                        DropdownMenuItem<String>(
+                            value: 'instagram', child: Text('Instagram')),
                       ],
-                      onChanged: (String? v) => setState(() => _testPlatform = v ?? 'telegram'),
+                      onChanged: (String? v) =>
+                          setState(() => _testPlatform = v ?? 'telegram'),
                     ),
                     DropdownButton<String>(
                       value: _testCategory,
                       isExpanded: true,
                       items: const <DropdownMenuItem<String>>[
-                        DropdownMenuItem<String>(value: 'family', child: Text('Family')),
-                        DropdownMenuItem<String>(value: 'work', child: Text('Work')),
-                        DropdownMenuItem<String>(value: 'friends', child: Text('Friends')),
-                        DropdownMenuItem<String>(value: 'unknown', child: Text('Unknown')),
+                        DropdownMenuItem<String>(
+                            value: 'family', child: Text('Family')),
+                        DropdownMenuItem<String>(
+                            value: 'work', child: Text('Work')),
+                        DropdownMenuItem<String>(
+                            value: 'friends', child: Text('Friends')),
+                        DropdownMenuItem<String>(
+                            value: 'unknown', child: Text('Unknown')),
                       ],
-                      onChanged: (String? v) => setState(() => _testCategory = v ?? 'friends'),
+                      onChanged: (String? v) =>
+                          setState(() => _testCategory = v ?? 'friends'),
                     ),
-                    TextField(controller: _senderController, decoration: const InputDecoration(labelText: 'Sender', border: OutlineInputBorder())),
+                    TextField(
+                        controller: _senderController,
+                        decoration: const InputDecoration(
+                            labelText: 'Sender', border: OutlineInputBorder())),
                     const SizedBox(height: 8),
                     TextField(
                       controller: _messageController,
-                      decoration: const InputDecoration(labelText: 'Incoming message', border: OutlineInputBorder()),
+                      decoration: const InputDecoration(
+                          labelText: 'Incoming message',
+                          border: OutlineInputBorder()),
                       maxLines: 3,
                     ),
                     const SizedBox(height: 8),
@@ -255,14 +331,19 @@ class _ResponderScreenState extends State<ResponderScreen> {
                       label: const Text('Add test message (sends nothing)'),
                     ),
                     const SizedBox(height: 16),
-                    const Text('Approval queue', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const Text('Approval queue',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     if (_inbox.isEmpty)
                       const Text('Inbox is empty.')
                     else
-                      ..._inbox.map((ResponderInboxItem item) => _inboxCard(item)),
+                      ..._inbox
+                          .map((ResponderInboxItem item) => _inboxCard(item)),
                     const SizedBox(height: 16),
-                    const Text('History', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const Text('History',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     if (_history.isEmpty)
                       const Text('No responder decisions yet.')
@@ -270,9 +351,11 @@ class _ResponderScreenState extends State<ResponderScreen> {
                       ..._history.take(20).map(
                             (ResponderHistoryEntry e) => ListTile(
                               leading: const Icon(Icons.history),
-                              title: Text('${e.platform} • ${e.action} • ${e.decision}'),
+                              title: Text(
+                                  '${e.platform} • ${e.action} • ${e.decision}'),
                               subtitle: Text(e.reason ?? e.sender),
-                              trailing: Text(e.senderCategory, style: const TextStyle(fontSize: 12)),
+                              trailing: Text(e.senderCategory,
+                                  style: const TextStyle(fontSize: 12)),
                             ),
                           ),
                   ],
@@ -287,27 +370,40 @@ class _ResponderScreenState extends State<ResponderScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text('${item.platform} • ${item.sender} (${item.senderCategory}) • ${item.priority} priority',
+            Text(
+                '${item.platform} • ${item.sender} (${item.senderCategory}) • ${item.priority} priority',
                 style: const TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 4),
             Text(item.message),
             const SizedBox(height: 6),
-            Text('Status: ${item.status}${item.decisionAction == null ? '' : ' • decision: ${item.decisionAction}'}'),
-            if (item.reason != null) Text(item.reason!, style: const TextStyle(fontSize: 12)),
+            Text(
+                'Status: ${item.status}${item.decisionAction == null ? '' : ' • decision: ${item.decisionAction}'}'),
+            if (item.reason != null)
+              Text(item.reason!, style: const TextStyle(fontSize: 12)),
             if (item.draftReply != null) ...<Widget>[
               const SizedBox(height: 6),
-              const Text('Draft reply:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              const Text('Draft reply:',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               Text(item.draftReply!, style: const TextStyle(fontSize: 12)),
             ],
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               children: <Widget>[
-                OutlinedButton(onPressed: () => _decide(item.id), child: const Text('Decide')),
-                if (item.decisionAction != null && item.decisionAction != 'blocked' && item.status != 'sent')
-                  ElevatedButton(onPressed: () => _approve(item.id), child: const Text('Approve & send')),
                 if (item.status != 'sent' && item.status != 'rejected')
-                  TextButton(onPressed: () => _reject(item.id), child: const Text('Reject')),
+                  OutlinedButton(
+                      onPressed: () => _decide(item.id),
+                      child: const Text('Decide')),
+                if (item.decisionAction != null &&
+                    item.decisionAction != 'blocked' &&
+                    item.status != 'sent')
+                  ElevatedButton(
+                      onPressed: () => _approve(item.id),
+                      child: const Text('Approve & send')),
+                if (item.status != 'sent' && item.status != 'rejected')
+                  TextButton(
+                      onPressed: () => _reject(item.id),
+                      child: const Text('Reject')),
               ],
             ),
           ],

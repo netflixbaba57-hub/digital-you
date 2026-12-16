@@ -15,6 +15,14 @@ from services.auth_users import current_user_id
 KINDS = ("letter", "invoice", "quotation", "report")
 
 
+def _sender() -> str:
+    try:
+        from services.auth_users import username_for
+        return (username_for(current_user_id.get()) or "Yasir").capitalize()
+    except Exception:
+        return "Yasir"
+
+
 def _doc_dir() -> Path:
     d = Path(settings.storage_dir) / "generated_docs" / str(current_user_id.get())
     d.mkdir(parents=True, exist_ok=True)
@@ -50,10 +58,10 @@ def build_markdown(kind: str, title: str, details: str) -> str:
     if kind == "letter":
         return (f"# {title}\n\n**Date:** {today}\n\nDear Sir/Madam,\n\n"
                 f"{details}\n\nThank you for your time and support.\n\n"
-                "Yours faithfully,\nYasir")
+                f"Yours faithfully,\n{_sender()}")
     return (f"# {title}\n\n**Date:** {today}\n\n## Summary\n\n{details}\n\n"
             "## Details\n\n- See summary above.\n\n"
-            "## Conclusion\n\nPrepared by Digital You for Yasir.")
+            f"## Conclusion\n\nPrepared by Digital You for {_sender()}.")
 
 
 def _pdf_bytes(title: str, markdown: str) -> bytes:

@@ -15,7 +15,8 @@ void main() {
   quickActionTests();
   drawerTests();
   markdownTests();
-  testWidgets('Fresh install shows login page with server list', (WidgetTester tester) async {
+  testWidgets('Fresh install shows login page with server list',
+      (WidgetTester tester) async {
     // The app reads the biometric-lock flag from SharedPreferences on
     // startup; without mock values that call never completes in a
     // widget test and the app stays on its loading spinner.
@@ -50,9 +51,12 @@ const String _png1x1 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 
 void imageViewerTests() {
-  testWidgets('Chat image tap opens fullscreen viewer', (WidgetTester tester) async {
+  testWidgets('Chat image tap opens fullscreen viewer',
+      (WidgetTester tester) async {
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: ChatImage(imageBase64: _png1x1, title: 'Network Diagram'))),
+      const MaterialApp(
+          home: Scaffold(
+              body: ChatImage(imageBase64: _png1x1, title: 'Network Diagram'))),
     );
     expect(find.text('Tap to zoom'), findsOneWidget);
     await tester.tap(find.text('Tap to zoom'), warnIfMissed: false);
@@ -73,11 +77,15 @@ void quickActionTests() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     int? nav;
-    await tester.pumpWidget(MaterialApp(home: HomeScreen(onNavigate: (int i) => nav = i)));
+    await tester.pumpWidget(
+        MaterialApp(home: HomeScreen(onNavigate: (int i) => nav = i)));
     await tester.pump(const Duration(milliseconds: 100));
     for (final (String label, int index) in <(String, int)>[
-      ('Ask something', 1), ('Teach me', 2), ('Learn a video', 3),
-      ('Link your apps', 4), ('Server tools', 6),
+      ('Ask something', 1),
+      ('Teach me', 2),
+      ('Learn a video', 3),
+      ('Link your apps', 4),
+      ('Server tools', 6),
     ]) {
       await tester.ensureVisible(find.text(label));
       await tester.tap(find.text(label));
@@ -95,15 +103,16 @@ void drawerTests() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     ApiService.authUsername = 'yasir';
-    await tester.pumpWidget(
-        const MaterialApp(home: MainShell(onLoggedOut: _noop)));
+    await tester
+        .pumpWidget(const MaterialApp(home: MainShell(onLoggedOut: _noop)));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.byIcon(Icons.menu), findsOneWidget);
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
     expect(find.text('New chat'), findsWidgets);
-    expect(find.text('My Brain'), findsWidgets); expect(find.text('Hello, Yasir'), findsOneWidget);
+    expect(find.text('My Brain'), findsWidgets);
+    expect(find.text('Hello, Yasir'), findsOneWidget);
     expect(find.text('Link your apps'), findsOneWidget);
     await tester.tap(find.text('Dictionary').last);
     await tester.pumpAndSettle();
@@ -118,8 +127,8 @@ void drawerTests() {
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     ApiService.authUsername = 'ahad';
-    await tester.pumpWidget(
-        const MaterialApp(home: MainShell(onLoggedOut: _noop)));
+    await tester
+        .pumpWidget(const MaterialApp(home: MainShell(onLoggedOut: _noop)));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Hello, Ahad'), findsOneWidget);
     expect(find.text('Hello, Yasir'), findsNothing);
@@ -130,7 +139,6 @@ void drawerTests() {
 }
 
 void _noop() {}
-
 
 void markdownTests() {
   testWidgets('Markdown answer: heading, list, table, code copy',

@@ -56,13 +56,14 @@ from database.db import init_db
 from services.auth_users import current_user_id, user_for_token
 from services.security import rate_limiter
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.4.2"
 APP_PHASE = "11"
 
 # Endpoints where abuse matters (brain, backup, erase, security):
 # rate-limited per client IP. Ordinary reads (memory list, videos,
 # status) are not throttled — the phone polls them often.
-RATE_LIMITED_PREFIXES = ("/api/security/", "/api/chat", "/api/backup/", "/api/data/")
+RATE_LIMITED_PREFIXES = ("/api/security/", "/api/chat", "/api/backup/", "/api/data/",
+                         "/api/auth/login", "/api/auth/register")
 
 
 class SecurityMiddleware(BaseHTTPMiddleware):

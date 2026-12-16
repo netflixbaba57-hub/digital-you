@@ -81,10 +81,14 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
       lockOn = false;
     }
     await ApiService.loadAuth();
-    // Fresh install / no token / expired token -> login page lazmi.
-    bool loggedIn = false;
-    if (ApiService.authToken != null) {
-      loggedIn = await ApiService().validateSession();
+    // Fresh install / no token -> login page. With a saved token go
+    // straight to chat (no 8s splash wait) and validate in the
+    // background; only a rejected token drops back to login.
+    final bool loggedIn = ApiService.authToken != null;
+    if (loggedIn) {
+      ApiService().validateSession().then((bool ok) {
+        if (!ok && mounted) setState(() => _loggedIn = false);
+      }).catchError((_) {});
     }
     if (!mounted) return;
     setState(() {
@@ -101,7 +105,8 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
     if (ok) {
       setState(() => _locked = false);
     } else {
-      setState(() => _lockNote = 'Unlock failed or cancelled — try again, or continue without the lock.');
+      setState(() => _lockNote =
+          'Unlock failed or cancelled — try again, or continue without the lock.');
     }
   }
 
@@ -109,40 +114,63 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<({ThemeMode mode, double fontScale})>(
       valueListenable: appearance,
-      builder: (BuildContext context,
-          ({ThemeMode mode, double fontScale}) look, Widget? _) {
+      builder: (BuildContext context, ({ThemeMode mode, double fontScale}) look,
+          Widget? _) {
         return MaterialApp(
           builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-                textScaler: TextScaler.linear(look.fontScale)),
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(look.fontScale)),
             child: child ?? const SizedBox.shrink(),
           ),
-      title: 'Digital You',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-            seedColor: const Color(0xFF4285F4), brightness: Brightness.light),
-        useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFFF8F9FA),
-        appBarTheme: const AppBarTheme(
-            backgroundColor: Color(0xFFF8F9FA), elevation: 0, centerTitle: false),
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-            seedColor: const Color(0xFF4285F4), brightness: Brightness.dark),
-        useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFF131314),
-        appBarTheme: const AppBarTheme(
-            backgroundColor: Color(0xFF131314), elevation: 0, centerTitle: false),
-      ),
-      themeMode: look.mode,
-      home: _checking
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : _locked
-              ? LockScreen(note: _lockNote, onUnlock: _unlock, onSkip: () => setState(() => _locked = false))
-              : !_loggedIn
-                  ? LoginScreen(onLoggedIn: () => setState(() => _loggedIn = true))
-                  : MainShell(onLoggedOut: () => setState(() => _loggedIn = false)),
+          title: 'Digital You',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(
+                seedColor: const Color(0xFF4285F4),
+                brightness: Brightness.light),
+            useMaterial3: true,
+            scaffoldBackgroundColor: const Color(0xFFF8F9FA),
+            appBarTheme: const AppBarTheme(
+                backgroundColor: Color(0xFFF8F9FA),
+                elevation: 0,
+                centerTitle: false),
+          ),
+          darkTheme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(
+                seedColor: const Color(0xFF4285F4),
+                brightness: Brightness.dark),
+            useMaterial3: true,
+            scaffoldBackgroundColor: const Color(0xFF131314),
+            appBarTheme: const AppBarTheme(
+                backgroundColor: Color(0xFF131314),
+                elevation: 0,
+                centerTitle: false),
+          ),
+          themeMode: look.mode,
+          home: _checking
+              ? const Scaffold(
+                  body: Center(
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                      Icon(Icons.smart_toy_outlined, size: 56),
+                      SizedBox(height: 16),
+                      Text('Digital You',
+                          style: TextStyle(
+                              fontSize: 22, fontWeight: FontWeight.bold)),
+                      SizedBox(height: 16),
+                      CircularProgressIndicator(),
+                    ])))
+              : _locked
+                  ? LockScreen(
+                      note: _lockNote,
+                      onUnlock: _unlock,
+                      onSkip: () => setState(() => _locked = false))
+                  : !_loggedIn
+                      ? LoginScreen(
+                          onLoggedIn: () => setState(() => _loggedIn = true))
+                      : MainShell(
+                          onLoggedOut: () => setState(() => _loggedIn = false)),
         );
       },
     );
@@ -151,7 +179,11 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
 
 /// Lock screen shown at startup when the biometric lock is on.
 class LockScreen extends StatelessWidget {
-  const LockScreen({super.key, required this.note, required this.onUnlock, required this.onSkip});
+  const LockScreen(
+      {super.key,
+      required this.note,
+      required this.onUnlock,
+      required this.onSkip});
 
   final String note;
   final VoidCallback onUnlock;
@@ -168,17 +200,25 @@ class LockScreen extends StatelessWidget {
             children: <Widget>[
               const Icon(Icons.fingerprint, size: 64),
               const SizedBox(height: 16),
-              const Text('Digital You is locked', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const Text('Digital You is locked',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
-              const Text('Unlock with your fingerprint, face, or device PIN to continue.', textAlign: TextAlign.center),
+              const Text(
+                  'Unlock with your fingerprint, face, or device PIN to continue.',
+                  textAlign: TextAlign.center),
               if (note.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 12),
                 Text(note, textAlign: TextAlign.center),
               ],
               const SizedBox(height: 24),
-              FilledButton.icon(onPressed: onUnlock, icon: const Icon(Icons.fingerprint), label: const Text('Unlock')),
+              FilledButton.icon(
+                  onPressed: onUnlock,
+                  icon: const Icon(Icons.fingerprint),
+                  label: const Text('Unlock')),
               const SizedBox(height: 8),
-              TextButton(onPressed: onSkip, child: const Text('Continue without unlocking')),
+              TextButton(
+                  onPressed: onSkip,
+                  child: const Text('Continue without unlocking')),
             ],
           ),
         ),
@@ -201,6 +241,7 @@ class MainShell extends StatefulWidget {
 /// and Back returns to the chat. No bottom navigation.
 class _MainShellState extends State<MainShell> {
   final ApiService _api = ApiService();
+  bool _makingChat = false;
   List<Map<String, dynamic>> _chats = <Map<String, dynamic>>[];
   int? _conversationId;
   String _chatTitle = 'Digital You';
@@ -252,6 +293,8 @@ class _MainShellState extends State<MainShell> {
   }
 
   Future<void> _newChat() async {
+    if (_makingChat) return; // double tap must not make two chats
+    setState(() => _makingChat = true);
     try {
       final Map<String, dynamic> chat = await _api.createConversation();
       if (!mounted) return;
@@ -265,6 +308,8 @@ class _MainShellState extends State<MainShell> {
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Could not make a new chat: $e')));
       }
+    } finally {
+      if (mounted) setState(() => _makingChat = false);
     }
   }
 
@@ -277,7 +322,9 @@ class _MainShellState extends State<MainShell> {
         title: const Text('Rename chat'),
         content: TextField(controller: controller, autofocus: true),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel')),
           FilledButton(
               onPressed: () => Navigator.pop(context, controller.text.trim()),
               child: const Text('Save')),
@@ -289,8 +336,8 @@ class _MainShellState extends State<MainShell> {
       await _api.renameConversation((chat['id'] as num).toInt(), title);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not rename chat: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not rename chat: $e')));
       }
       return;
     }
@@ -306,10 +353,15 @@ class _MainShellState extends State<MainShell> {
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
         title: const Text('Delete this chat?'),
-        content: Text('"${chat['title'] ?? 'Chat'}" will be deleted. Memories stay.'),
+        content: Text(
+            '"${chat['title'] ?? 'Chat'}" will be deleted. Memories stay.'),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete')),
         ],
       ),
     );
@@ -318,13 +370,16 @@ class _MainShellState extends State<MainShell> {
       await _api.deleteConversation(id);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not delete chat: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not delete chat: $e')));
       }
       return;
     }
     if (_conversationId == id) {
-      setState(() { _conversationId = null; _chatTitle = 'Digital You'; });
+      setState(() {
+        _conversationId = null;
+        _chatTitle = 'Digital You';
+      });
     }
     await _loadChats();
   }
@@ -351,9 +406,14 @@ class _MainShellState extends State<MainShell> {
         title: Text(_chatTitle),
         actions: <Widget>[
           IconButton(
-            icon: const Icon(Icons.add_comment_outlined),
+            icon: _makingChat
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.add_comment_outlined),
             tooltip: 'New chat',
-            onPressed: _newChat,
+            onPressed: _makingChat ? null : _newChat,
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
@@ -361,12 +421,14 @@ class _MainShellState extends State<MainShell> {
               message: 'Settings and servers',
               child: InkWell(
                 customBorder: const CircleBorder(),
-                onTap: () => _open(
-                    SettingsScreen(onLoggedOut: widget.onLoggedOut)),
+                onTap: () =>
+                    _open(SettingsScreen(onLoggedOut: widget.onLoggedOut)),
                 child: CircleAvatar(
                   radius: 16,
-                  child: Text((ApiService.authUsername ?? 'Y')
-                      .substring(0, 1).toUpperCase()),
+                  child: Text(
+                      (ApiService.authUsername?.trim().isNotEmpty ?? false)
+                          ? ApiService.authUsername!.trim()[0].toUpperCase()
+                          : 'Y'),
                 ),
               ),
             ),
@@ -386,14 +448,17 @@ class _MainShellState extends State<MainShell> {
               ListTile(
                 leading: const Icon(Icons.add),
                 title: const Text('New chat'),
-                onTap: () { Navigator.pop(context); _newChat(); },
+                onTap: () {
+                  Navigator.pop(context);
+                  _newChat();
+                },
               ),
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: Text('My chats', style: TextStyle(fontWeight: FontWeight.bold)),
+                child: Text('My chats',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
               ),
-              if (_chats.isEmpty)
-                const ListTile(title: Text('No chats yet')),
+              if (_chats.isEmpty) const ListTile(title: Text('No chats yet')),
               ..._chats.map((Map<String, dynamic> chat) {
                 final int id = (chat['id'] as num).toInt();
                 return ListTile(
@@ -414,8 +479,10 @@ class _MainShellState extends State<MainShell> {
                       if (v == 'delete') _deleteChat(chat);
                     },
                     itemBuilder: (_) => const <PopupMenuEntry<String>>[
-                      PopupMenuItem<String>(value: 'rename', child: Text('Rename')),
-                      PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
+                      PopupMenuItem<String>(
+                          value: 'rename', child: Text('Rename')),
+                      PopupMenuItem<String>(
+                          value: 'delete', child: Text('Delete')),
                     ],
                   ),
                 );
@@ -423,18 +490,24 @@ class _MainShellState extends State<MainShell> {
               const Divider(),
               _item(Icons.home_outlined, 'Home / status', const HomeScreen()),
               if ((ApiService.authUsername ?? '').toLowerCase() == 'yasir')
-                _item(Icons.admin_panel_settings_outlined,
-                    'Admin — training', const AdminScreen()),
-              _item(Icons.call_outlined, 'Call Digital You', const CallScreen()),
+                _item(Icons.admin_panel_settings_outlined, 'Admin — training',
+                    const AdminScreen()),
+              _item(
+                  Icons.call_outlined, 'Call Digital You', const CallScreen()),
               _item(Icons.lock_outline, 'Password vault', const VaultScreen()),
               _item(Icons.psychology_outlined, 'My Brain', const BrainScreen()),
               _item(Icons.bookmark_border, 'Memory', const MemoryScreen()),
               _item(Icons.article_outlined, 'Research', const ResearchScreen()),
-              _item(Icons.menu_book_outlined, 'Dictionary', const DictionaryScreen()),
-              _item(Icons.video_library_outlined, 'Learn a video', const VideoScreen()),
-              _item(Icons.hub_outlined, 'Link your apps', const IntegrationsScreen()),
-              _item(Icons.auto_awesome_outlined, 'Choose your AI', const AiProvidersScreen()),
-              _item(Icons.mark_email_read_outlined, 'Responder', const ResponderScreen()),
+              _item(Icons.menu_book_outlined, 'Dictionary',
+                  const DictionaryScreen()),
+              _item(Icons.video_library_outlined, 'Learn a video',
+                  const VideoScreen()),
+              _item(Icons.hub_outlined, 'Link your apps',
+                  const IntegrationsScreen()),
+              _item(Icons.auto_awesome_outlined, 'Choose your AI',
+                  const AiProvidersScreen()),
+              _item(Icons.mark_email_read_outlined, 'Responder',
+                  const ResponderScreen()),
               _item(Icons.build_outlined, 'Server tools', const ToolsScreen()),
               _item(Icons.settings_outlined, 'Settings and servers',
                   SettingsScreen(onLoggedOut: widget.onLoggedOut)),
@@ -444,7 +517,7 @@ class _MainShellState extends State<MainShell> {
                 onTap: () async {
                   Navigator.pop(context);
                   await ApiService().logout();
-                  widget.onLoggedOut();
+                  if (mounted) widget.onLoggedOut();
                 },
               ),
             ],

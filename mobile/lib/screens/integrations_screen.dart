@@ -35,8 +35,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
   final Map<String, String> _result = <String, String>{};
 
   final TextEditingController _waTo = TextEditingController();
-  final TextEditingController _waMessage =
-      TextEditingController(text: 'Hello! This is a test message from Digital You.');
+  final TextEditingController _waMessage = TextEditingController(
+      text: 'Hello! This is a test message from Digital You.');
 
   static const Map<String, IconData> _icons = <String, IconData>{
     'whatsapp': Icons.chat_outlined,
@@ -96,7 +96,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
 
   @override
   void dispose() {
-    for (final Map<String, TextEditingController> perApp in _controllers.values) {
+    for (final Map<String, TextEditingController> perApp
+        in _controllers.values) {
       for (final TextEditingController c in perApp.values) {
         c.dispose();
       }
@@ -106,19 +107,24 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool silent = false}) async {
+    // Silent reload after Save/Remove: keep the list, scroll position
+    // and open tiles instead of flashing the skeleton from the top.
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final List<IntegrationStatus> apps = await _api.listIntegrations();
       if (!mounted) return;
       for (final IntegrationStatus app in apps) {
-        final Map<String, TextEditingController> perApp =
-            _controllers.putIfAbsent(app.platform, () => <String, TextEditingController>{});
+        final Map<String, TextEditingController> perApp = _controllers
+            .putIfAbsent(app.platform, () => <String, TextEditingController>{});
         for (final Map<String, dynamic> field in app.fields) {
-          perApp.putIfAbsent(field['key'].toString(), () => TextEditingController());
+          perApp.putIfAbsent(
+              field['key'].toString(), () => TextEditingController());
         }
       }
       setState(() {
@@ -128,7 +134,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = 'Could not reach the server. Check your internet and try again.';
+        _error =
+            'Could not reach the server. Check your internet and try again.';
         _loading = false;
       });
     }
@@ -142,7 +149,10 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
   Future<void> _openUrl(String url) async {
     final Uri? uri = Uri.tryParse(url);
     if (uri == null || url.isEmpty) return;
-    final bool ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    bool ok = false;
+    try {
+      ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
     if (!ok) _snack('Could not open the link.');
   }
 
@@ -179,7 +189,7 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
       if (!mounted) return;
       setState(() => _result[app.platform] = 'Saved. Now tap Test.');
       _snack('${app.displayName} saved.');
-      await _load();
+      await _load(silent: true);
     } catch (e) {
       // Show the backend's own simple-English reason, not a generic one.
       final String msg = ApiService.friendlyError(e);
@@ -193,7 +203,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
   Future<void> _test(IntegrationStatus app) async {
     setState(() => _busy = '${app.platform}:test');
     try {
-      final Map<String, dynamic> result = await _api.testIntegration(app.platform);
+      final Map<String, dynamic> result =
+          await _api.testIntegration(app.platform);
       if (!mounted) return;
       final bool reachable = result['reachable'] as bool? ?? false;
       setState(() {
@@ -203,8 +214,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _result[app.platform] =
-          '⚠️ ${ApiService.friendlyError(e)}');
+      setState(
+          () => _result[app.platform] = '⚠️ ${ApiService.friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -215,10 +226,15 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
       context: context,
       builder: (BuildContext context) => AlertDialog(
         title: Text('Remove ${app.displayName}?'),
-        content: const Text('Your saved key will be deleted from the server. You can add it again later.'),
+        content: const Text(
+            'Your saved key will be deleted from the server. You can add it again later.'),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('No')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Yes, remove')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('No')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Yes, remove')),
         ],
       ),
     );
@@ -230,7 +246,7 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
       if (!mounted) return;
       setState(() => _result[app.platform] = 'Removed. Not connected now.');
       _snack('${app.displayName} removed.');
-      await _load();
+      await _load(silent: true);
     } catch (e) {
       _snack(ApiService.friendlyError(e));
     } finally {
@@ -242,12 +258,14 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
     final String to = _waTo.text.trim();
     final String message = _waMessage.text.trim();
     if (to.isEmpty || message.isEmpty) {
-      _snack('Type a number and a message. Start the number with the country code, like 923001234567.');
+      _snack(
+          'Type a number and a message. Start the number with the country code, like 923001234567.');
       return;
     }
     setState(() => _busy = 'whatsapp:send-test');
     try {
-      final Map<String, dynamic> result = await _api.whatsappSendTest(to, message);
+      final Map<String, dynamic> result =
+          await _api.whatsappSendTest(to, message);
       if (!mounted) return;
       final bool sent = result['sent'] as bool? ?? false;
       setState(() {
@@ -255,7 +273,9 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
             ? '✅ Test message sent.'
             : '⚠️ Message not sent. ${result['message'] ?? ''}';
       });
-      _snack(sent ? 'Test message sent.' : 'Message not sent. See the note below.');
+      _snack(sent
+          ? 'Test message sent.'
+          : 'Message not sent. See the note below.');
     } catch (e) {
       _snack(ApiService.friendlyError(e));
     } finally {
@@ -269,7 +289,10 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
       appBar: AppBar(
         title: const Text('Link your apps'),
         actions: <Widget>[
-          IconButton(icon: const Icon(Icons.refresh), tooltip: 'Reload', onPressed: _loading ? null : _load),
+          IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Reload',
+              onPressed: _loading ? null : _load),
         ],
       ),
       body: _loading
@@ -283,7 +306,10 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
                       children: <Widget>[
                         Text(_error!, textAlign: TextAlign.center),
                         const SizedBox(height: 12),
-                        FilledButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: const Text('Try again')),
+                        FilledButton.icon(
+                            onPressed: _load,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Try again')),
                       ],
                     ),
                   ),
@@ -296,7 +322,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
                       _aiCard(),
                       const SizedBox(height: 8),
                       const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                         child: Text(
                           'Tap an app. Follow the steps. Paste your key, then tap Save and Test. '
                           'Your key stays safe on your own server. Here you only see the last 4 letters.',
@@ -326,7 +353,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
         subtitle: const Text('Choose which AI answers your chats.'),
         trailing: const Icon(Icons.chevron_right),
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (BuildContext context) => const AiProvidersScreen()),
+          MaterialPageRoute<void>(
+              builder: (BuildContext context) => const AiProvidersScreen()),
         ),
       ),
     );
@@ -349,13 +377,16 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
         title: Text(app.displayName.isEmpty ? app.platform : app.displayName),
         subtitle: Text(status),
         trailing: Chip(
-          label: Text(unavailable ? 'Cannot link' : (app.configured ? 'Connected' : 'Not connected')),
+          label: Text(unavailable
+              ? 'Cannot link'
+              : (app.configured ? 'Connected' : 'Not connected')),
         ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           if (guide.isNotEmpty) ...<Widget>[
-            const Text('How to connect:', style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text('How to connect:',
+                style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 4),
             for (int i = 0; i < guide.length; i++)
               Padding(
@@ -375,7 +406,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
             ),
           if (!unavailable) ...<Widget>[
             const SizedBox(height: 8),
-            for (final Map<String, dynamic> field in app.fields) _field(app, field),
+            for (final Map<String, dynamic> field in app.fields)
+              _field(app, field),
             const SizedBox(height: 4),
             Wrap(
               spacing: 8,
@@ -384,14 +416,20 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
                 FilledButton.icon(
                   onPressed: _busy != null ? null : () => _save(app),
                   icon: _busy == '${app.platform}:save'
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.save_outlined),
                   label: const Text('Save'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy != null ? null : () => _test(app),
                   icon: _busy == '${app.platform}:test'
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.wifi_tethering_outlined),
                   label: const Text('Test'),
                 ),
@@ -406,11 +444,15 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
           ],
           if (_result[app.platform] != null) ...<Widget>[
             const SizedBox(height: 10),
-            Text(_result[app.platform]!, style: const TextStyle(fontStyle: FontStyle.italic)),
+            Text(_result[app.platform]!,
+                style: const TextStyle(fontStyle: FontStyle.italic)),
           ],
-          if (app.platform == 'whatsapp' && app.configured && !unavailable) ...<Widget>[
+          if (app.platform == 'whatsapp' &&
+              app.configured &&
+              !unavailable) ...<Widget>[
             const Divider(height: 32),
-            const Text('Send a test message', style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text('Send a test message',
+                style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 4),
             const Text(
               'Send a test message to your own number. WhatsApp may only allow a ready-made template first, '
@@ -431,13 +473,17 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
             TextField(
               controller: _waMessage,
               maxLines: 2,
-              decoration: const InputDecoration(labelText: 'Message', border: OutlineInputBorder()),
+              decoration: const InputDecoration(
+                  labelText: 'Message', border: OutlineInputBorder()),
             ),
             const SizedBox(height: 8),
             FilledButton.icon(
               onPressed: _busy != null ? null : _sendWhatsAppTest,
               icon: _busy == 'whatsapp:send-test'
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.send_outlined),
               label: const Text('Send test'),
             ),
@@ -464,11 +510,15 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
         decoration: InputDecoration(
           labelText: label,
           hintText: saved.isEmpty ? null : 'Saved: $saved',
-          helperText: saved.isEmpty ? null : 'Saved. Leave blank to keep it, or paste a new one to change it.',
+          helperText: saved.isEmpty
+              ? null
+              : 'Saved. Leave blank to keep it, or paste a new one to change it.',
           border: const OutlineInputBorder(),
           suffixIcon: secret
               ? IconButton(
-                  icon: Icon(show ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                  icon: Icon(show
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined),
                   tooltip: show ? 'Hide' : 'Show',
                   onPressed: () => setState(() => _showSecret[showKey] = !show),
                 )

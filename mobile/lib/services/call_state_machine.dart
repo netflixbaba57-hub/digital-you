@@ -98,28 +98,42 @@ class CallStateMachine {
   CallState _state = CallState.idle;
   CallState get state => _state;
   bool get inCall =>
-      _state != CallState.idle && _state != CallState.ended;
+      _state != CallState.idle &&
+      _state != CallState.ended &&
+      _state != CallState.error;
 
   static const Map<CallState, Set<CallState>> _allowed =
       <CallState, Set<CallState>>{
     CallState.idle: <CallState>{CallState.listening, CallState.error},
     CallState.listening: <CallState>{
-      CallState.thinking, CallState.muted, CallState.ended,
-      CallState.error, CallState.listening,
+      CallState.thinking,
+      CallState.muted,
+      CallState.ended,
+      CallState.error,
+      CallState.listening,
     },
     CallState.thinking: <CallState>{
-      CallState.speaking, CallState.listening, CallState.ended,
+      CallState.speaking,
+      CallState.listening,
+      CallState.ended,
       CallState.error,
+      CallState.muted,
     },
     CallState.speaking: <CallState>{
       CallState.listening, // finished or barge-in interrupt
       CallState.muted, CallState.ended, CallState.error,
     },
     CallState.muted: <CallState>{
-      CallState.listening, CallState.ended, CallState.error,
+      CallState.listening,
+      CallState.ended,
+      CallState.error,
+      CallState.thinking,
+      CallState.speaking,
     },
     CallState.error: <CallState>{
-      CallState.listening, CallState.ended, CallState.idle,
+      CallState.listening,
+      CallState.ended,
+      CallState.idle,
     },
     CallState.ended: <CallState>{CallState.idle, CallState.listening},
   };

@@ -89,13 +89,14 @@ def travel_plan(destination: str, days: int = 3, budget: str = "") -> str:
 def quran_search(query: str) -> str:
     """AlQuran Cloud open API. Urdu translation edition ur.jalandhry."""
     try:
-        r = httpx.get(f"https://api.alquran.cloud/v1/search/{query}/all/ur.jalandhry",
+        from urllib.parse import quote as _q
+        r = httpx.get(f"https://api.alquran.cloud/v1/search/{_q(query, safe='')}/all/ur.jalandhry",
                       timeout=15)
         data = r.json().get("data", {})
         matches = data.get("matches", [])[:5]
         if not matches:
             # Try English translation search.
-            r = httpx.get(f"https://api.alquran.cloud/v1/search/{query}/all/en.asad",
+            r = httpx.get(f"https://api.alquran.cloud/v1/search/{_q(query, safe='')}/all/en.asad",
                           timeout=15)
             matches = r.json().get("data", {}).get("matches", [])[:5]
         if not matches:
@@ -125,13 +126,17 @@ def hadith_note(query: str) -> str:
             "- Check the grade (sahih / hasan) shown there.\n"
             "- For a fatwa or personal ruling, ask a qualified scholar.\n\n"
             f"[Search sunnah.com for '{query}']"
-            f"(https://sunnah.com/search?q={query.replace(' ', '+')})")
+            f"(https://sunnah.com/search?q={__import__('urllib.parse', fromlist=['quote_plus']).quote_plus(query)})")
 
 
 # --- 29 CV + interview --------------------------------------------------------------
 def cv_markdown(details: str) -> str:
     parts = [p.strip() for p in re.split(r"[;\n]", details) if p.strip()]
-    name = parts[0] if parts else "Yasir"
+    if parts:
+        name = parts[0]
+    else:
+        from services.auth_users import username_for
+        name = (username_for(_uid()) or "Yasir").capitalize()
     rest = parts[1:] if len(parts) > 1 else [
         "Network and server manager: MikroTik, pfSense, VMware ESXi, "
         "Windows Server, CCTV/NVR, PBX"]
@@ -194,41 +199,64 @@ def backup_zip() -> bytes:
 
 
 def restore_zip(raw: bytes) -> dict:
-    """Restore own backup. Rows are re-owned to the current user."""
+    """Restore own backup. Rows are re-owned to the current user.
+    Zip-bomb guard: entry count + total uncompressed size capped.
+    customer_orders restore with customer_id remapped to the newly
+    inserted customer rows (never pointing at another user's row)."""
     init_db()
     health_tables()
+    if len(raw) > 25 * 1024 * 1024:
+        raise ValueError("backup file too large")
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-        name = zf.namelist()[0]
-        data = json.loads(zf.read(name).decode("utf-8"))
+        infos = zf.infolist()
+        if not infos or len(infos) > 20:
+            raise ValueError("not a Digital You backup")
+        if sum(i.file_size for i in infos) > 20 * 1024 * 1024:
+            raise ValueError("backup too large when opened")
+        data = json.loads(zf.read(infos[0].filename).decode("utf-8"))
     counts: dict[str, int] = {}
-    allowed = {"memories", "expenses", "customers", "inventory",
+    allowed = ["customers", "memories", "expenses", "inventory",
                "appointments", "meetings", "health_records",
-               "scheduled_reminders", "user_settings"}
+               "scheduled_reminders", "user_settings", "customer_orders"]
+    tables = data.get("tables") or {}
+    customer_map: dict = {}
     with get_connection() as conn:
-        for table, rows in (data.get("tables") or {}).items():
-            if table not in allowed or not isinstance(rows, list):
+        for table in allowed:
+            rows = tables.get(table)
+            if not isinstance(rows, list):
                 continue
             added = 0
-            for row in rows:
+            valid_cols = {r[1] for r in conn.execute(
+                f"PRAGMA table_info({table})").fetchall()}
+            for row in rows[:10000]:
                 if not isinstance(row, dict):
                     continue
+                old_id = row.get("id")
                 row = {k: v for k, v in row.items() if k != "id"}
                 row["user_id"] = _uid()
-                cols = [c for c in row
-                        if c in {r[1] for r in conn.execute(
-                            f"PRAGMA table_info({table})").fetchall()}]
+                if table == "memories" and str(row.get("source") or "").startswith("corpus:"):
+                    row["source"] = "restored"
+                if table == "customer_orders":
+                    if row.get("customer_id") not in customer_map:
+                        continue
+                    row["customer_id"] = customer_map[row["customer_id"]]
+                cols = [c for c in row if c in valid_cols]
                 if not cols:
                     continue
                 try:
-                    conn.execute(
+                    cur = conn.execute(
                         f"INSERT INTO {table} ({', '.join(cols)})"
                         f" VALUES ({', '.join('?' * len(cols))})",
                         [row[c] for c in cols])
                     added += 1
+                    if table == "customers" and old_id is not None:
+                        customer_map[old_id] = cur.lastrowid
                 except Exception:
                     continue
             counts[table] = added
         conn.commit()
+    from services.memory_service import _invalidate_index
+    _invalidate_index()
     return counts
 
 

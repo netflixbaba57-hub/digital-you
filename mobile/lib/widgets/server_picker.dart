@@ -40,7 +40,8 @@ class _ServerPickerState extends State<ServerPicker> {
 
   Future<void> _test(ServerProfile profile) async {
     setState(() => _notes[profile.id] = 'Checking...');
-    final ({bool ok, int millis, String note}) r = await ApiService.testServer(profile.url);
+    final ({bool ok, int millis, String note}) r =
+        await ApiService.testServer(profile.url);
     if (!mounted) return;
     setState(() => _notes[profile.id] =
         r.ok ? 'Found (${r.note}, ${r.millis}ms)' : 'Not found — ${r.note}');
@@ -57,14 +58,15 @@ class _ServerPickerState extends State<ServerPicker> {
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, StateSetter setDialog) => AlertDialog(
           title: Text(existing == null ? 'Add new server' : 'Edit server'),
-          content: Column(
+          content: SingleChildScrollView(
+              child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               TextField(
                 controller: name,
                 decoration: const InputDecoration(
-                  labelText: 'Server ka naam',
-                  hintText: 'Live IP / Ghar wala / Office',
+                  labelText: 'Server name',
+                  hintText: 'Live IP / Home / Office',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -84,7 +86,7 @@ class _ServerPickerState extends State<ServerPicker> {
                 Text(error, style: const TextStyle(color: Colors.red)),
               ],
             ],
-          ),
+          )),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
@@ -93,7 +95,8 @@ class _ServerPickerState extends State<ServerPicker> {
             FilledButton(
               onPressed: () {
                 if (!ServerManager.isValidUrl(url.text)) {
-                  setDialog(() => error = 'Write a correct IP/URL, for example 103.177.241.50:1123');
+                  setDialog(() => error =
+                      'Write a correct IP/URL, for example 103.177.241.50:1123');
                   return;
                 }
                 Navigator.of(ctx).pop(true);
@@ -106,7 +109,8 @@ class _ServerPickerState extends State<ServerPicker> {
     );
     if (saved != true) return;
     if (existing == null) {
-      final ServerProfile profile = await ServerManager.add(name.text, url.text);
+      final ServerProfile profile =
+          await ServerManager.add(name.text, url.text);
       await ApiService.loadAuth();
       if (mounted) setState(() {});
       widget.onSelected(profile, true);
@@ -130,14 +134,20 @@ class _ServerPickerState extends State<ServerPicker> {
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
         title: const Text('Delete server?'),
-        content: Text('"${profile.name}" (${profile.url}) list se hat jayega.'),
+        content: Text(
+            '"${profile.name}" (${profile.url}) will be removed from the list.'),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Delete')),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Delete')),
         ],
       ),
     );
     if (yes != true) return;
+    final bool wasSelected = ServerManager.selected.id == profile.id;
     final bool done = await ServerManager.delete(profile);
     if (!mounted) return;
     if (!done) {
@@ -148,7 +158,9 @@ class _ServerPickerState extends State<ServerPicker> {
     }
     await ApiService.loadAuth();
     if (mounted) setState(() {});
-    widget.onSelected(ServerManager.selected, true);
+    // Only a deleted SELECTED server changes where the app talks;
+    // deleting another server must not log the user out.
+    widget.onSelected(ServerManager.selected, wasSelected);
   }
 
   @override
@@ -192,8 +204,10 @@ class _ServerPickerState extends State<ServerPicker> {
                   if (action == 'edit') _addOrEdit(profile);
                   if (action == 'delete') _delete(profile);
                 },
-                itemBuilder: (BuildContext ctx) => const <PopupMenuEntry<String>>[
-                  PopupMenuItem<String>(value: 'test', child: Text('Connection test')),
+                itemBuilder: (BuildContext ctx) =>
+                    const <PopupMenuEntry<String>>[
+                  PopupMenuItem<String>(
+                      value: 'test', child: Text('Connection test')),
                   PopupMenuItem<String>(value: 'edit', child: Text('Edit')),
                   PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
                 ],

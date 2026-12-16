@@ -172,6 +172,21 @@ from services import chat_router
 router = APIRouter()
 
 
+def _copy_capped(src, dst, max_bytes: int) -> None:
+    """Stream an upload to disk, stopping at the cap (a chunked
+    request without Content-Length must not fill the disk)."""
+    total = 0
+    while True:
+        chunk = src.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            dst.write(chunk[: max(0, max_bytes - (total - len(chunk))) + 1])
+            break
+        dst.write(chunk)
+
+
 class HistoryTurn(BaseModel):
     role: str = "user"
     content: str = ""
@@ -249,15 +264,15 @@ class IntegrationSendRequest(BaseModel):
 def status() -> dict:
     # Phase 10: cached for a few seconds — the phone polls this often,
     # and the values are the user's own local data.
-    cached = security.status_cache.get("status")
+    cache_key = f"status:{current_user_id.get()}"
+    cached = security.status_cache.get(cache_key)
     if cached is not None:
         return dict(cached)
     voice = voice_status()
     body = {
         "app": "digital-you",
-        "version": "1.1.0",
+        "version": "1.4.2",
         "phase": "11",
-        "ollama_url": settings.ollama_url,
         "ollama_model": settings.ollama_model,
         "ollama_reachable": default_client.is_reachable(),
         "brain_max_history": settings.brain_max_history,
@@ -285,7 +300,7 @@ def status() -> dict:
         "rate_limit_window_seconds": security.rate_limiter.window_seconds,
         "security_cache_ttl_seconds": settings.security_cache_ttl_seconds,
     }
-    security.status_cache.set("status", body)
+    security.status_cache.set(cache_key, body)
     return body
 
 
@@ -566,7 +581,11 @@ def chat_stream(req: ChatRequest) -> StreamingResponse:
             return f"data: {_json.dumps(obj, ensure_ascii=False)}\n\n"
         routed = chat_router.route(req.message, status_fn=status)
         if routed:
-            routed.pop("clear_chat", False)
+            if routed.pop("clear_chat", False):
+                conv_svc.clear_history(cid)
+                yield send({"type": "token", "text": routed["reply"]})
+                yield send({"type": "done", **routed, "conversation_id": cid})
+                return
             routed["reply"] = format_answer(routed["reply"], kind=routed.get("intent"))
             for chunk in _sse_chunks(routed["reply"]):
                 yield send({"type": "token", "text": chunk})
@@ -644,9 +663,9 @@ def _sse_chunks(text: str):
 
 
 class FeedbackRequest(BaseModel):
-    reply: str = ""
-    rating: int = 1  # 1 = good, -1 = bad
-    correction: str | None = None
+    reply: str = Field(default="", max_length=4000)
+    rating: int = Field(default=1, ge=-1, le=1)
+    correction: str | None = Field(default=None, max_length=2000)
 
 
 @router.get("/brain/profile")
@@ -680,6 +699,7 @@ def do_research(req: ResearchRequest) -> dict:
     result = research_svc.research(req.topic, depth=req.depth)
     remembered = research_svc.remember_research(req.topic, result["sources"])
     saved = research_svc.save_paper(req.topic, result["paper_markdown"])
+    saved = {k: v for k, v in saved.items() if not k.endswith("_path")}
     return {**result, "saved": saved, "remembered_count": len(remembered),
             "sources": [{k: v for k, v in src.items() if k != "text"}
                         for src in result["sources"]]}
@@ -713,7 +733,10 @@ def research_paper_pdf(paper_id: int):
 
 @router.get("/dictionary/{word}")
 def dictionary_lookup(word: str, lang: str = "en") -> dict:
-    return dict_svc.lookup(word, lang=lang)
+    try:
+        return dict_svc.lookup(word, lang=lang)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 class ThreadRequest(BaseModel):
@@ -753,7 +776,10 @@ def chat_history(limit: int = 100, conversation_id: int | None = None) -> dict:
 
 @router.delete("/chat/history")
 def clear_chat_history(conversation_id: int | None = None) -> dict:
-    return {"deleted": conv_svc.clear_history(conversation_id)}
+    deleted = conv_svc.clear_history(conversation_id)
+    if deleted < 0:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"deleted": deleted}
 
 
 @router.get("/memory")
@@ -768,7 +794,7 @@ def get_memory(category: str | None = None, q: str | None = None, limit: int = 1
     if category is not None and category not in VALID_CATEGORIES:
         raise HTTPException(status_code=422, detail=f"invalid category {category!r}")
     if q and q.strip():
-        cache_key = f"memory:{category}:{q.strip()}:{limit}"
+        cache_key = f"memory:{current_user_id.get()}:{category}:{q.strip()}:{limit}"
         cached = security.memory_search_cache.get(cache_key)
         if cached is not None:
             return {"memories": cached}
@@ -793,7 +819,8 @@ def post_memory(req: MemoryRequest, response: Response) -> dict:
         result = add_memory(req.category, req.content, req.source)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    security.memory_search_cache.clear()  # Phase 10: never serve a stale search
+    security.memory_search_cache.clear()
+    _chat_cache.clear()
     response.status_code = 200 if result.get("duplicate") else 201
     return result
 
@@ -811,6 +838,7 @@ def put_memory(memory_id: int, req: MemoryUpdateRequest) -> dict:
     if result is None:
         raise HTTPException(status_code=404, detail="memory not found")
     security.memory_search_cache.clear()
+    _chat_cache.clear()
     return result
 
 
@@ -819,6 +847,7 @@ def remove_memory(memory_id: int) -> dict:
     if not delete_memory(memory_id):
         raise HTTPException(status_code=404, detail="memory not found")
     security.memory_search_cache.clear()
+    _chat_cache.clear()
     return {"deleted": memory_id}
 
 
@@ -908,7 +937,7 @@ def transcribe_audio(
             dir=upload_dir, suffix=suffix, delete=False
         ) as tmp:
             tmp_path = Path(tmp.name)
-            shutil.copyfileobj(audio.file, tmp)
+            _copy_capped(audio.file, tmp, max_bytes)
         if tmp_path.stat().st_size == 0:
             raise HTTPException(status_code=400, detail="empty audio file")
         if tmp_path.stat().st_size > max_bytes:
@@ -981,7 +1010,8 @@ def voice_chat(audio: UploadFile = File(...), language: str | None = None,
     cid = conv_svc.resolve_thread(conversation_id)
     routed = chat_router.route(transcript, status_fn=status)
     if routed:
-        routed.pop("clear_chat", False)
+        if routed.pop("clear_chat", False):
+            conv_svc.clear_history(cid)
         reply, source = routed["reply"], routed["source"]
         extra = {k: routed[k] for k in ("image_base64", "image_kind", "remembered") if k in routed}
         remembered = routed.get("remembered", [])
@@ -1064,7 +1094,7 @@ def upload_video(
         vdir = video_dir()
         with tempfile.NamedTemporaryFile(dir=vdir, suffix=ext, delete=False) as tmp:
             tmp_path = Path(tmp.name)
-            shutil.copyfileobj(video.file, tmp)
+            _copy_capped(video.file, tmp, max_bytes)
         size = tmp_path.stat().st_size
         if size == 0:
             raise HTTPException(status_code=400, detail="empty video file")
@@ -1187,6 +1217,7 @@ def save_integration(platform: str, req: IntegrationSaveRequest) -> dict:
 
 @router.delete("/integrations/{platform}")
 def delete_integration(platform: str) -> dict:
+    _require("integrations")
     if platform not in linked_svc.APPS:
         raise HTTPException(status_code=404, detail=f"unknown platform {platform!r}")
     deleted = linked_svc.delete_app(platform)
@@ -1196,6 +1227,7 @@ def delete_integration(platform: str) -> dict:
 
 @router.post("/integrations/whatsapp/send-test")
 def whatsapp_send_test(req: WhatsAppTestSendRequest) -> dict:
+    _require("integrations")
     try:
         result = linked_svc.whatsapp_send_test(req.to, req.message)
     except ValueError as exc:
@@ -1222,6 +1254,7 @@ def get_ai_providers() -> dict:
 def select_ai_provider(req: AiProviderSelectRequest) -> dict:
     _require("ai_keys")
     try:
+        _chat_cache.clear()
         return {"selected": linked_svc.select_provider(req.provider)}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1231,6 +1264,7 @@ def select_ai_provider(req: AiProviderSelectRequest) -> dict:
 def save_ai_provider(provider: str, req: AiProviderSaveRequest) -> dict:
     _require("ai_keys")
     try:
+        _chat_cache.clear()
         return linked_svc.save_provider(provider, req.api_key, req.model)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1238,6 +1272,7 @@ def save_ai_provider(provider: str, req: AiProviderSaveRequest) -> dict:
 
 @router.delete("/ai-providers/{provider}")
 def delete_ai_provider(provider: str) -> dict:
+    _require("ai_keys")
     if provider not in linked_svc.PROVIDERS:
         raise HTTPException(status_code=404, detail=f"unknown provider {provider!r}")
     return {"provider": provider, "deleted": linked_svc.delete_provider(provider)}
@@ -1245,6 +1280,7 @@ def delete_ai_provider(provider: str) -> dict:
 
 @router.post("/ai-providers/{provider}/test")
 def test_ai_provider(provider: str) -> dict:
+    _require("ai_keys")
     if provider not in linked_svc.PROVIDERS:
         raise HTTPException(status_code=404, detail=f"unknown provider {provider!r}")
     return linked_svc.test_provider(provider)
@@ -1267,6 +1303,11 @@ def test_integration(platform: str) -> dict:
     elif platform in linked_svc.APPS and not _integration_or_404(platform).is_configured():
         result = linked_svc.test_app(platform)  # clear save-first message
     else:
+        from services.auth_users import is_super_admin
+        if current_user_id.get() != 0 and not is_super_admin(current_user_id.get()):
+            result = linked_svc.test_app(platform)
+            log_audit(platform, "test", result.get("status", "unknown"))
+            return result
         connector = _integration_or_404(platform)
         result = {**connector.test_connection(),
                   "source": "server settings (.env)"}
@@ -1317,6 +1358,9 @@ def send_integration_message(platform: str, req: IntegrationSendRequest) -> dict
     official API; a provider refusal is a 502 with the honest reason.
     """
     connector = _integration_or_404(platform)
+    from services.auth_users import is_super_admin
+    if current_user_id.get() != 0 and not is_super_admin(current_user_id.get()):
+        raise HTTPException(status_code=403, detail="Server (.env) accounts belong to the owner, Yasir. Link your own app in Link your apps.")
     if not req.approved:
         log_audit(platform, "send", "rejected_not_approved")
         raise HTTPException(
@@ -1708,7 +1752,7 @@ async def vision_ask(image: UploadFile = File(...),
                      question: str = Form("What is in this photo?")) -> dict:
     _require("vision")
     from services import vision as vision_svc
-    data = await image.read()
+    data = await image.read(15 * 1024 * 1024 + 1)
     if len(data) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Photo is too large (max 15 MB).")
     return vision_svc.ask_photo(data, question,
@@ -1733,7 +1777,7 @@ def auth_set_role(user_id: int, req: RoleRequest) -> dict:
     if not is_admin(current_user_id.get()):
         raise HTTPException(status_code=403, detail="Owner only.")
     if not set_role(user_id, req.role):
-        raise HTTPException(status_code=422, detail="Role must be owner, family or limited.")
+        raise HTTPException(status_code=422, detail="Role must be family, limited or kids (owner is Yasir only).")
     return {"user_id": user_id, "role": req.role}
 
 
@@ -1759,7 +1803,7 @@ def upload_document(
             detail=f"unsupported document format {ext!r}; use .txt or .md",
         )
     max_bytes = settings.document_max_upload_mb * 1024 * 1024
-    raw = document.file.read()
+    raw = document.file.read(max_bytes + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="empty document file")
     if len(raw) > max_bytes:
@@ -1776,6 +1820,7 @@ def upload_document(
     doc_dir = Path(settings.document_upload_dir)
     if not doc_dir.is_absolute():
         doc_dir = Path(settings.storage_dir) / doc_dir
+    doc_dir = doc_dir / str(current_user_id.get())
     doc_dir.mkdir(parents=True, exist_ok=True)
     safe_name = "".join(c if c.isalnum() or c in ("-", "_", ".") else "_" for c in Path(filename).name) or "document.txt"
     (doc_dir / safe_name).write_text(text, encoding="utf-8")
@@ -1840,7 +1885,7 @@ def get_security_status() -> dict:
     counts = data_counts()
     return {
         "app": "digital-you",
-        "version": "1.1.0",
+        "version": "1.4.2",
         "phase": "11",
         "encryption_enabled": enc["enabled"],
         "encryption_key_source": enc["key_source"],
@@ -1950,6 +1995,8 @@ from fastapi.responses import Response as _Response
 
 @router.get("/expenses/report")
 def expenses_report(period: str = "month") -> dict:
+    if period not in ("today", "month"):
+        raise HTTPException(status_code=422, detail="period must be today or month")
     from services.business import expense_report
     return expense_report(period)
 
@@ -1978,11 +2025,15 @@ def meetings_list() -> dict:
     return {"meetings": list_meetings()}
 
 
+class MeetingRequest(BaseModel):
+    title: str = Field(default="Meeting", max_length=200)
+    transcript: str = Field(default="", max_length=50000)
+
+
 @router.post("/meetings")
-def meetings_create(payload: dict) -> dict:
+def meetings_create(payload: MeetingRequest) -> dict:
     from services.business import save_meeting
-    return save_meeting(str(payload.get("title") or "Meeting"),
-                        str(payload.get("transcript") or ""))
+    return save_meeting(payload.title or "Meeting", payload.transcript)
 
 
 @router.get("/health-record")
@@ -2008,7 +2059,7 @@ def backup_download() -> _Response:
 @router.post("/backup/restore")
 async def backup_restore(file: UploadFile = File(...)) -> dict:
     from services.life import restore_zip
-    raw = await file.read()
+    raw = await file.read(25 * 1024 * 1024 + 1)
     try:
         counts = restore_zip(raw)
     except Exception:

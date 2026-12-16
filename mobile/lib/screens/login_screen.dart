@@ -26,6 +26,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _registerMode = false;
   bool _busy = false;
   bool _showPassword = false;
+  bool _testing = false;
   String _error = '';
 
   @override
@@ -37,20 +38,32 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _testConnection() async {
-    setState(() => _connNote = 'Checking server...');
+    if (_testing) return;
+    setState(() {
+      _testing = true;
+      _connNote = 'Checking server...';
+    });
     final ({bool ok, int millis, String note}) r =
         await ApiService.testServer(ServerManager.selected.url);
     if (!mounted) return;
-    setState(() => _connNote = r.ok
-        ? 'Server found: ${ServerManager.selected.url} (${r.note}, ${r.millis}ms)'
-        : 'Server not found: ${ServerManager.selected.url} — ${r.note}');
+    setState(() {
+      _testing = false;
+      _connNote = r.ok
+          ? 'Server found: ${ServerManager.selected.url} (${r.note}, ${r.millis}ms)'
+          : 'Server not found: ${ServerManager.selected.url} — ${r.note}';
+    });
   }
 
   Future<void> _submit() async {
     final String username = _username.text.trim().toLowerCase();
     final String password = _password.text;
+    if (username.contains(' ')) {
+      setState(() => _error = 'Username cannot have spaces.');
+      return;
+    }
     if (username.length < 3 || password.length < 6) {
-      setState(() => _error = 'Username must be at least 3 characters and password at least 6.');
+      setState(() => _error =
+          'Username must be at least 3 characters and password at least 6.');
       return;
     }
     setState(() {
@@ -59,7 +72,8 @@ class _LoginScreenState extends State<LoginScreen> {
     });
     final ApiService api = ApiService();
     final String? error = _registerMode
-        ? await api.register(username, password, inviteCode: _invite.text.trim())
+        ? await api.register(username, password,
+            inviteCode: _invite.text.trim())
         : await api.login(username, password);
     if (!mounted) return;
     setState(() => _busy = false);
@@ -84,7 +98,8 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 16),
               Text(
                 _registerMode ? 'Create new account' : 'Digital You login',
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                style:
+                    const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 8),
@@ -102,7 +117,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 },
               ),
               TextButton.icon(
-                onPressed: _busy ? null : _testConnection,
+                onPressed: (_busy || _testing) ? null : _testConnection,
                 icon: const Icon(Icons.wifi_tethering),
                 label: const Text('Test selected server connection'),
               ),
@@ -127,18 +142,23 @@ class _LoginScreenState extends State<LoginScreen> {
                   border: OutlineInputBorder(),
                 ),
                 autocorrect: false,
+                autofillHints: const <String>[AutofillHints.username],
                 textInputAction: TextInputAction.next,
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _password,
                 obscureText: !_showPassword,
+                autofillHints: const <String>[AutofillHints.password],
                 decoration: InputDecoration(
                   labelText: 'Password',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
-                    onPressed: () => setState(() => _showPassword = !_showPassword),
-                    icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                    onPressed: () =>
+                        setState(() => _showPassword = !_showPassword),
+                    icon: Icon(_showPassword
+                        ? Icons.visibility_off
+                        : Icons.visibility),
                   ),
                 ),
                 onSubmitted: (_) => _busy ? null : _submit(),
@@ -149,7 +169,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   controller: _invite,
                   decoration: const InputDecoration(
                     labelText: 'Invite code (if the owner gave you one)',
-                    helperText: 'No code? Your account will wait for owner approval.',
+                    helperText:
+                        'No code? Your account will wait for owner approval.',
                     border: OutlineInputBorder(),
                   ),
                 ),

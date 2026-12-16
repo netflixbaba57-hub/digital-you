@@ -87,9 +87,17 @@ def register(username: str, password: str, display_name: str = "",
         first = count == 0
         if mode == "closed" and not first:
             raise ValueError("Registration is closed. Ask the owner, Yasir, for an account.")
-        approved = first or mode == "open" or (
-            bool(settings.invite_code)
-            and hmac.compare_digest(invite_code.strip(), settings.invite_code))
+        invite_ok = (bool(settings.invite_code)
+                     and hmac.compare_digest(invite_code.strip(), settings.invite_code))
+        # Owner-username squatting: registering "yasir" first-come in
+        # open/invite mode would seize super-admin or lock the real
+        # owner out (pending forever, nobody can approve). After the
+        # very first account, the owner name needs the invite code.
+        if (username == settings.owner_username.strip().lower()
+                and not first and not invite_ok and mode != "open"):
+            raise ValueError("This username is reserved for the owner. "
+                             "Ask Yasir for an account with another name.")
+        approved = first or mode == "open" or invite_ok
         # Super admin is ONLY the configured owner username (yasir).
         # Registering first, or any role value, never makes a super admin.
         role = "owner" if username == settings.owner_username.strip().lower() else "family"
@@ -97,7 +105,7 @@ def register(username: str, password: str, display_name: str = "",
         cur = conn.execute(
             "INSERT INTO users (username, display_name, password_hash, role, status)"
             " VALUES (?, ?, ?, ?, ?)",
-            (username, display_name.strip() or username,
+            (username, display_name.strip()[:60] or username,
              _hash_password(password), role, status),
         )
         conn.commit()
@@ -135,8 +143,14 @@ def set_user_status(user_id: int, status: str) -> bool:
         return False
     init_db()
     with get_connection() as conn:
-        cur = conn.execute("UPDATE users SET status = ? WHERE id = ? AND role != 'owner'",
-                           (status, user_id))
+        # Approving the owner account must be possible (pending owner
+        # would otherwise be locked out forever); rejecting it is not.
+        if status == "rejected":
+            cur = conn.execute("UPDATE users SET status = ? WHERE id = ? AND role != 'owner'",
+                               (status, user_id))
+        else:
+            cur = conn.execute("UPDATE users SET status = ? WHERE id = ?",
+                               (status, user_id))
         conn.commit()
         if status == "rejected":
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
@@ -176,7 +190,8 @@ def user_for_token(token: str) -> dict | None:
     with get_connection() as conn:
         row = conn.execute(
             "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id "
-            "WHERE s.token_hash = ?",
+            "WHERE s.token_hash = ?"
+            " AND s.created_at >= datetime('now', '-90 days')",
             (_token_hash(token),),
         ).fetchone()
     if row is None or ("status" in row.keys() and row["status"] != "approved"):

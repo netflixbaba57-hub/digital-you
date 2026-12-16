@@ -39,7 +39,11 @@ import json
 import re
 
 from connectors.audit import log_audit
-from database.db import get_connection
+from database.db import get_connection, init_db
+from services.auth_users import current_user_id
+
+def _uid():
+    return current_user_id.get()
 
 # --- Modes / categories / priorities --------------------------------------
 
@@ -189,8 +193,10 @@ def _priority_for(category: str, text: str) -> str:
 def get_settings() -> dict:
     """Responder settings (single row, id=1). Defaults: manual mode,
     family + friends allowed, default templates."""
+    init_db()
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM responder_settings WHERE id = 1").fetchone()
+        row = conn.execute("SELECT * FROM responder_settings WHERE user_id = ?",
+                           (_uid(),)).fetchone()
     if row is None:
         return {
             "mode": DEFAULT_MODE,
@@ -232,15 +238,16 @@ def update_settings(
     new_templates = dict(current["routine_templates"])
     if routine_templates:
         new_templates.update({k: v for k, v in routine_templates.items() if isinstance(v, str)})
+    init_db()
     with get_connection() as conn:
         conn.execute(
-            "INSERT INTO responder_settings (id, mode, allowed_categories, routine_templates)"
-            " VALUES (1, ?, ?, ?)"
-            " ON CONFLICT(id) DO UPDATE SET mode=excluded.mode,"
+            "INSERT INTO responder_settings (user_id, mode, allowed_categories, routine_templates)"
+            " VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(user_id) DO UPDATE SET mode=excluded.mode,"
             " allowed_categories=excluded.allowed_categories,"
             " routine_templates=excluded.routine_templates,"
             " updated_at=CURRENT_TIMESTAMP",
-            (new_mode, json.dumps(new_allowed), json.dumps(new_templates)),
+            (_uid(), new_mode, json.dumps(new_allowed), json.dumps(new_templates)),
         )
         conn.commit()
     return get_settings()
@@ -291,19 +298,21 @@ def add_inbox(
     with get_connection() as conn:
         cur = conn.execute(
             "INSERT INTO responder_inbox"
-            " (platform, sender, sender_category, message, priority, status)"
-            " VALUES (?, ?, ?, ?, ?, 'new')",
-            (platform, sender, sender_category, message, priority),
+            " (platform, sender, sender_category, message, priority, status, user_id)"
+            " VALUES (?, ?, ?, ?, ?, 'new', ?)",
+            (platform, sender, sender_category, message, priority, _uid()),
         )
         conn.commit()
         row_id = cur.lastrowid
-        row = conn.execute("SELECT * FROM responder_inbox WHERE id = ?", (row_id,)).fetchone()
+        row = conn.execute("SELECT * FROM responder_inbox WHERE id = ? AND user_id = ?", (row_id, _uid())).fetchone()
     return _row_to_inbox(row)
 
 
 def get_inbox(inbox_id: int) -> dict | None:
+    init_db()
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM responder_inbox WHERE id = ?", (inbox_id,)).fetchone()
+        row = conn.execute("SELECT * FROM responder_inbox WHERE id = ? AND user_id = ?",
+                           (inbox_id, _uid())).fetchone()
     return _row_to_inbox(row) if row else None
 
 
@@ -311,12 +320,13 @@ def list_inbox(status: str | None = None, limit: int = 100) -> list[dict]:
     with get_connection() as conn:
         if status:
             rows = conn.execute(
-                "SELECT * FROM responder_inbox WHERE status = ? ORDER BY id DESC LIMIT ?",
-                (status, limit),
+                "SELECT * FROM responder_inbox WHERE status = ? AND user_id = ? ORDER BY id DESC LIMIT ?",
+                (status, _uid(), limit),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM responder_inbox ORDER BY id DESC LIMIT ?", (limit,)
+                "SELECT * FROM responder_inbox WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                (_uid(), limit)
             ).fetchall()
     return [_row_to_inbox(r) for r in rows]
 
@@ -411,9 +421,9 @@ def decide(inbox_id: int) -> dict:
         conn.execute(
             "UPDATE responder_inbox SET decision_action = ?, draft_reply = ?,"
             " confidence = ?, reason = ?, status = ?, updated_at = CURRENT_TIMESTAMP"
-            " WHERE id = ?",
+            " WHERE id = ? AND user_id = ?",
             (action, draft, confidence, reason,
-             "needs_approval" if action in ("needs_approval", "blocked") else "decided", inbox_id),
+             "needs_approval" if action in ("needs_approval", "blocked") else "decided", inbox_id, _uid()),
         )
         conn.commit()
     log_history(inbox_id, "decided", action, draft, reason)
@@ -450,6 +460,9 @@ def approve_inbox(inbox_id: int) -> dict:
     if not item["decision_action"] or not item["draft_reply"]:
         raise ValueError("run decide first — there is no approved draft to send")
 
+    from services.auth_users import is_super_admin
+    if _uid() != 0 and not is_super_admin(_uid()):
+        raise ValueError("Sending uses the owner's server account — only Yasir can approve a send. Copy the draft and send it yourself.")
     connector = get_connector(item["platform"])
     if connector is None:  # pragma: no cover - platform validated on add
         raise ValueError(f"unknown platform {item['platform']!r}")
@@ -468,8 +481,8 @@ def approve_inbox(inbox_id: int) -> dict:
         raise ValueError(result.get("message", "send failed"))
     with get_connection() as conn:
         conn.execute(
-            "UPDATE responder_inbox SET status = 'sent', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (inbox_id,),
+            "UPDATE responder_inbox SET status = 'sent', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
+            (inbox_id, _uid()),
         )
         conn.commit()
     log_history(inbox_id, "sent", "send", item["draft_reply"], f"sent via {item['platform']} (provider id {result.get('provider_id')})")
@@ -480,8 +493,8 @@ def approve_inbox(inbox_id: int) -> dict:
 def _fail(item: dict, action: str, reason: str) -> None:
     with get_connection() as conn:
         conn.execute(
-            "UPDATE responder_inbox SET status = 'send_failed', reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (reason, item["id"]),
+            "UPDATE responder_inbox SET status = 'send_failed', reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
+            (reason, item["id"], _uid()),
         )
         conn.commit()
     log_history(item["id"], action, "send", item.get("draft_reply") or "", reason)
@@ -497,8 +510,8 @@ def reject_inbox(inbox_id: int) -> dict:
         raise ValueError("this message was already sent")
     with get_connection() as conn:
         conn.execute(
-            "UPDATE responder_inbox SET status = 'rejected', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (inbox_id,),
+            "UPDATE responder_inbox SET status = 'rejected', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
+            (inbox_id, _uid()),
         )
         conn.commit()
     log_history(inbox_id, "rejected", "draft", item.get("draft_reply") or "", "rejected by loly")
@@ -513,8 +526,8 @@ def log_history(inbox_id: int, action: str, decision: str, draft: str, reason: s
     with get_connection() as conn:
         cur = conn.execute(
             "INSERT INTO responder_history"
-            " (inbox_id, platform, sender, sender_category, action, decision, draft_reply, reason)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " (inbox_id, platform, sender, sender_category, action, decision, draft_reply, reason, user_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 inbox_id,
                 item["platform"] if item else "",
@@ -524,6 +537,7 @@ def log_history(inbox_id: int, action: str, decision: str, draft: str, reason: s
                 decision,
                 draft,
                 reason,
+                _uid(),
             ),
         )
         conn.commit()
@@ -536,6 +550,7 @@ def list_history(limit: int = 100) -> list[dict]:
     """Sent replies + decisions, newest first."""
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM responder_history ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT * FROM responder_history WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (_uid(), limit),
         ).fetchall()
     return [dict(r) for r in rows]

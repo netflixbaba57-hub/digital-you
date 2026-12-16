@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -64,7 +65,9 @@ class VoiceStatus {
   String get label {
     if (!sttAvailable && !ttsAvailable) return 'Voice not installed on backend';
     if (!sttAvailable) return 'Voice: TTS only (Whisper not installed)';
-    if (!ttsAvailable) return 'Voice: speech-to-text only (Piper voice not installed)';
+    if (!ttsAvailable) {
+      return 'Voice: speech-to-text only (Piper voice not installed)';
+    }
     return 'Voice ready (Whisper + Piper)';
   }
 }
@@ -84,6 +87,8 @@ class VoiceService {
 
   bool _recording = false;
   bool _speaking = false;
+  Completer<void>? _playDone;
+  String? lastStartError;
 
   bool get isRecording => _recording;
   bool get isSpeaking => _speaking;
@@ -134,29 +139,58 @@ class VoiceService {
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
 
   Future<VoiceStatus> getStatus() async {
-    final http.Response r = await http.get(_uri('/api/voice/status'), headers: <String, String>{if (ApiService.authToken != null) 'Authorization': 'Bearer ${ApiService.authToken}'}).timeout(const Duration(seconds: 5));
+    final http.Response r =
+        await http.get(_uri('/api/voice/status'), headers: <String, String>{
+      if (ApiService.authToken != null)
+        'Authorization': 'Bearer ${ApiService.authToken}'
+    }).timeout(const Duration(seconds: 5));
     if (r.statusCode != 200) throw Exception(ApiService.friendlyHttpError(r));
     return VoiceStatus.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
   Future<bool> requestMicrophonePermission() async {
-    final PermissionStatus status = await Permission.microphone.request();
-    return status.isGranted;
+    try {
+      final PermissionStatus status = await Permission.microphone.request();
+      return status.isGranted;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Start recording. Returns false when the mic permission is denied.
   Future<bool> startRecording() async {
     if (_recording) return true;
-    if (!await requestMicrophonePermission()) return false;
-    if (!await _recorder.hasPermission()) return false;
-    final Directory dir = await getTemporaryDirectory();
-    final String path = '${dir.path}/digital-you-voice.m4a';
-    await _recorder.start(
-      const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 32000, sampleRate: 16000, numChannels: 1),
-      path: path,
-    );
-    _recording = true;
-    return true;
+    lastStartError = null;
+    try {
+      if (!await requestMicrophonePermission()) {
+        lastStartError =
+            'Microphone permission denied — allow it in Android Settings.';
+        return false;
+      }
+      if (!await _recorder.hasPermission()) {
+        lastStartError =
+            'Microphone permission denied — allow it in Android Settings.';
+        return false;
+      }
+      final Directory dir = await getTemporaryDirectory();
+      final String path =
+          '${dir.path}/digital-you-voice-${DateTime.now().microsecondsSinceEpoch}.m4a';
+      await _recorder.start(
+        const RecordConfig(
+            encoder: AudioEncoder.aacLc,
+            bitRate: 32000,
+            sampleRate: 16000,
+            numChannels: 1),
+        path: path,
+      );
+      _recording = true;
+      return true;
+    } catch (e) {
+      // Recorder busy / no mic / plugin error: report, never crash a tap.
+      _recording = false;
+      lastStartError = 'Microphone could not start: $e';
+      return false;
+    }
   }
 
   /// Stop recording and transcribe. Returns the transcript, or throws
@@ -171,19 +205,22 @@ class VoiceService {
     final File file = File(path);
     if (!await file.exists() || await file.length() == 0) return null;
     try {
-      final http.MultipartRequest req = http.MultipartRequest('POST', _uri('/api/voice/transcribe'))
-        ..files.add(await http.MultipartFile.fromPath('audio', path));
+      final http.MultipartRequest req =
+          http.MultipartRequest('POST', _uri('/api/voice/transcribe'))
+            ..files.add(await http.MultipartFile.fromPath('audio', path));
       if (ApiService.authToken != null) {
         req.headers['Authorization'] = 'Bearer ${ApiService.authToken}';
       }
-      final http.StreamedResponse streamed = await req.send().timeout(const Duration(seconds: 120));
+      final http.StreamedResponse streamed =
+          await req.send().timeout(const Duration(seconds: 120));
       final http.Response r = await http.Response.fromStream(streamed);
       if (r.statusCode == 503) {
         final String detail = _detailFromBody(r.body);
         throw VoiceUnavailableException(detail);
       }
       if (r.statusCode != 200) throw Exception(ApiService.friendlyHttpError(r));
-      final Map<String, dynamic> body = jsonDecode(r.body) as Map<String, dynamic>;
+      final Map<String, dynamic> body =
+          jsonDecode(r.body) as Map<String, dynamic>;
       final String text = (body['text'] as String? ?? '').trim();
       return text.isEmpty ? null : text;
     } finally {
@@ -203,7 +240,11 @@ class VoiceService {
     final http.Response r = await http
         .post(
           _uri('/api/voice/speak'),
-          headers: <String, String>{'Content-Type': 'application/json', if (ApiService.authToken != null) 'Authorization': 'Bearer ${ApiService.authToken}'},
+          headers: <String, String>{
+            'Content-Type': 'application/json',
+            if (ApiService.authToken != null)
+              'Authorization': 'Bearer ${ApiService.authToken}'
+          },
           body: jsonEncode(<String, String>{
             'text': text,
             'lang': (await SharedPreferences.getInstance())
@@ -219,18 +260,34 @@ class VoiceService {
     final Directory dir = await getTemporaryDirectory();
     final File file = File('${dir.path}/digital-you-reply.wav');
     await file.writeAsBytes(r.bodyBytes);
+    await _playFile(file.path);
+  }
+
+  /// Play and complete on natural finish OR stopSpeaking() — the
+  /// player does not emit onPlayerComplete when stopped, so without
+  /// this race an interrupt would hang the call loop for minutes.
+  Future<void> _playFile(String path) async {
     _speaking = true;
-    final Future<void> done = _player.onPlayerComplete.first
-        .timeout(const Duration(minutes: 3), onTimeout: () {});
-    await _player.play(DeviceFileSource(file.path));
-    await done;
-    _speaking = false;
+    final Completer<void> done = Completer<void>();
+    _playDone = done;
+    final StreamSubscription<void> sub = _player.onPlayerComplete.listen((_) {
+      if (!done.isCompleted) done.complete();
+    });
+    try {
+      await _player.play(DeviceFileSource(path));
+      await done.future.timeout(const Duration(minutes: 3), onTimeout: () {});
+    } finally {
+      await sub.cancel();
+      if (identical(_playDone, done)) _playDone = null;
+      _speaking = false;
+    }
   }
 
   /// Stop recording and do the whole voice chat in ONE round trip:
   /// audio -> transcript + answer + spoken reply audio.
   /// Returns null when cancelled. Throws VoiceUnavailableException.
-  Future<Map<String, dynamic>?> stopRecordingAndVoiceChat({bool cancelled = false, bool speak = true, int? conversationId}) async {
+  Future<Map<String, dynamic>?> stopRecordingAndVoiceChat(
+      {bool cancelled = false, bool speak = true, int? conversationId}) async {
     if (!_recording) return null;
     _recording = false;
     final String? path = await _recorder.stop();
@@ -238,8 +295,13 @@ class VoiceService {
     final File file = File(path);
     if (!await file.exists() || await file.length() == 0) return null;
     try {
+      final String lang =
+          (await SharedPreferences.getInstance()).getString('voice_language') ??
+              'auto';
       final http.MultipartRequest req = http.MultipartRequest(
-          'POST', _uri('/api/voice/chat?speak=$speak${conversationId == null ? '' : '&conversation_id=$conversationId'}'))
+          'POST',
+          _uri(
+              '/api/voice/chat?speak=$speak&lang=$lang${conversationId == null ? '' : '&conversation_id=$conversationId'}'))
         ..files.add(await http.MultipartFile.fromPath('audio', path));
       if (ApiService.authToken != null) {
         req.headers['Authorization'] = 'Bearer ${ApiService.authToken}';
@@ -247,7 +309,9 @@ class VoiceService {
       final http.StreamedResponse streamed =
           await req.send().timeout(const Duration(seconds: 180));
       final http.Response r = await http.Response.fromStream(streamed);
-      if (r.statusCode == 503) throw VoiceUnavailableException(_detailFromBody(r.body));
+      if (r.statusCode == 503) {
+        throw VoiceUnavailableException(_detailFromBody(r.body));
+      }
       if (r.statusCode == 404) {
         // Old backend without /voice/chat: fall back to transcribe+chat.
         throw const VoiceUnavailableException('old-backend');
@@ -255,7 +319,9 @@ class VoiceService {
       if (r.statusCode != 200) throw Exception(ApiService.friendlyHttpError(r));
       return jsonDecode(r.body) as Map<String, dynamic>;
     } finally {
-      try { await file.delete(); } catch (_) {}
+      try {
+        await file.delete();
+      } catch (_) {}
     }
   }
 
@@ -267,15 +333,10 @@ class VoiceService {
     final Directory dir = await getTemporaryDirectory();
     final File file = File('${dir.path}/digital-you-reply.wav');
     await file.writeAsBytes(base64Decode(b64));
-    _speaking = true;
     try {
       await _player.setPlaybackRate(1.0);
     } catch (_) {}
-    final Future<void> done = _player.onPlayerComplete.first
-        .timeout(const Duration(minutes: 3), onTimeout: () {});
-    await _player.play(DeviceFileSource(file.path));
-    await done;
-    _speaking = false;
+    await _playFile(file.path);
   }
 
   /// Foreground wake word: record ~3 seconds, ask the backend if
@@ -312,8 +373,12 @@ class VoiceService {
   }
 
   Future<void> stopSpeaking() async {
-    await _player.stop();
     _speaking = false;
+    final Completer<void>? done = _playDone;
+    if (done != null && !done.isCompleted) done.complete();
+    try {
+      await _player.stop();
+    } catch (_) {}
   }
 
   Future<void> dispose() async {

@@ -66,13 +66,62 @@ def search_duckduckgo(topic: str, limit: int = 8) -> list[dict]:
             break
     return out
 
+def _public_url(url: str) -> bool:
+    """SSRF guard: only public http(s) hosts. Search results are
+    attacker-influencable, so private/loopback/link-local/reserved
+    targets (router, pfSense, cloud metadata, localhost) are refused."""
+    import ipaddress, socket
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    if host in ("localhost",) or host.endswith(".local") or host.endswith(".internal"):
+        return False
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except Exception:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except Exception:
+            return False
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            return False
+    return True
+
+
 def fetch_page_text(url: str, max_chars: int = 4000) -> str:
     """Fetch a public page and extract readable text (no login/paywall)."""
-    if urlparse(url).scheme not in ("http", "https"):
+    # Follow redirects manually, re-checking every hop (SSRF).
+    for _hop in range(4):
+        if not _public_url(url):
+            return ""
+        r = _http().get(url, timeout=20, allow_redirects=False, stream=True)
+        if r.status_code in (301, 302, 303, 307, 308):
+            loc = r.headers.get("location", "")
+            r.close()
+            if not loc:
+                return ""
+            from urllib.parse import urljoin
+            url = urljoin(url, loc)
+            continue
+        break
+    else:
         return ""
-    r = _get(url)
     if r.status_code != 200:
+        r.close()
         return ""
+    raw = b""
+    for chunk in r.iter_content(65536):
+        raw += chunk
+        if len(raw) > 512 * 1024:
+            break
+    r.close()
+    class _R:  # minimal shim for the extraction below
+        text = raw.decode(r.encoding or "utf-8", "ignore")
+    r = _R()
     text = re.sub(r"<(script|style|nav|footer|header)[^>]*>.*?</\1>", " ", r.text, flags=re.S | re.I)
     text = re.sub(r"<[^>]+>", " ", text)
     text = html_lib.unescape(re.sub(r"\s+", " ", text)).strip()
@@ -80,11 +129,14 @@ def fetch_page_text(url: str, max_chars: int = 4000) -> str:
 
 def research(topic: str, depth: str = "quick") -> dict:
     topic = topic.strip()
+    if depth not in ("quick", "deep"):
+        depth = "quick"
     if not topic:
         raise ValueError("Please write a research topic.")
     key = (topic.lower(), depth)
     if key in _cache and time.time() - _cache[key][0] < 3600:
-        return _cache[key][1]
+        import copy
+        return copy.deepcopy(_cache[key][1])
     sources, errors = [], []
     try:
         sources += search_wikipedia(topic, 5 if depth == "deep" else 3)
@@ -120,8 +172,15 @@ def _excerpt(source: dict, sentences_n: int = 4, chars: int = 700) -> str:
     sentences = re.split(r"(?<=[.!?])\s+", body)
     return " ".join(sentences[:sentences_n])[:chars].strip()
 
+def _author() -> str:
+    from services.auth_users import username_for
+    name = username_for(current_user_id.get())
+    return name.capitalize() if name else "Yasir"
+
+
 def build_paper(topic: str, sources: list[dict], depth: str,
-                errors: list[str], author: str = "Yasir") -> str:
+                errors: list[str], author: str | None = None) -> str:
+    author = author or _author()
     """University final-project pattern: cover page, abstract, table of
     contents, Chapters 1-7, numbered references. Only fetched sources
     are cited; no citations are invented."""
@@ -239,7 +298,8 @@ def build_paper(topic: str, sources: list[dict], depth: str,
     return "\n".join(lines)
 
 
-def paper_pdf_bytes(topic: str, markdown: str, author: str = "Yasir") -> bytes:
+def paper_pdf_bytes(topic: str, markdown: str, author: str | None = None) -> bytes:
+    author = author or _author()
     """Proper PDF via reportlab: cover page, contents, chapter
     headings, justified body text and a page number on every page.
     Falls back to the docgen hand-written PDF if reportlab is absent."""

@@ -82,13 +82,20 @@ def extract_text(filename: str, raw: bytes) -> tuple[str, str]:
                 listing = "\n".join(names[:200])
                 inner = []
                 for n in names[:20]:
-                    if Path(n).suffix.lower() in TEXT_EXTS and zf.getinfo(n).file_size < 200000:
+                    if Path(n).suffix.lower() in TEXT_EXTS and zf.getinfo(n).file_size < 200000 and len(inner) < 20:
                         inner.append(f"--- {n} ---\n" + zf.read(n).decode("utf-8", "replace")[:4000])
                 return (f"ZIP me {len(names)} files:\n{listing}\n" + "\n".join(inner))[:20000], "zip"
             parts = []
             targets = [n for n in names if n.endswith(".xml") and
                        any(k in n for k in ("document", "sharedStrings", "slide", "sheet"))]
+            total = 0
             for n in targets[:30]:
+                # Zip-bomb guard: never decompress a huge entry.
+                if zf.getinfo(n).file_size > 2 * 1024 * 1024:
+                    continue
+                total += zf.getinfo(n).file_size
+                if total > 5 * 1024 * 1024:
+                    break
                 parts.append(_xml_text(zf.read(n)))
             return " ".join(parts)[:20000], ext.strip(".")
         except Exception:

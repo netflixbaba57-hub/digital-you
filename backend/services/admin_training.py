@@ -36,8 +36,9 @@ def list_training(query: str = "", kind: str = "", limit: int = 200) -> list[dic
             source = r["source"] or ""
             item_kind = ("research" if source.startswith("research:")
                          else "corpus" if source.startswith("corpus:")
-                         else "brain" if r["category"] in ("fact", "preference",
-                                                           "decision")
+                         else "brain" if r["category"] in ("personal", "preferences",
+                                                           "decisions")
+                         and (source in ("auto-chat", "correction", "feedback"))
                          else "memory")
             items.append({
                 "id": r["id"], "table": "memories", "kind": item_kind,
@@ -84,4 +85,7 @@ def delete_training(table: str, item_id: int) -> bool:
     with get_connection() as conn:
         cur = conn.execute(f"DELETE FROM {table} WHERE id = ?", (item_id,))
         conn.commit()
+        if table == "memories":
+            from services.memory_service import _invalidate_index
+            _invalidate_index()
         return cur.rowcount > 0

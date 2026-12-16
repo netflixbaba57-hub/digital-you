@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,7 +26,12 @@ class _VaultScreenState extends State<VaultScreen> {
   bool? _exists; // null = still checking
   bool _busy = false;
   bool _showMaster = false;
-  final Set<int> _revealed = <int>{};
+  // Revealed by entry identity, not list index: sorting/deleting/
+  // searching must never reveal a different entry's password.
+  final Set<String> _revealed = <String>{};
+  Timer? _clipboardTimer;
+  static String _entryKey(Map<String, String> e) =>
+      '${e['site']}\u0000${e['username']}';
   String _note = 'Vault stays on this phone only — never sent to the server.';
 
   VaultService get _vault => VaultService(ApiService.authUsername ?? 'user');
@@ -42,11 +49,19 @@ class _VaultScreenState extends State<VaultScreen> {
                   'You will need it every time — it cannot be recovered.';
         });
       }
+    }).catchError((Object e) {
+      if (mounted) {
+        setState(() {
+          _exists = false;
+          _note = 'Could not read the vault on this phone: $e';
+        });
+      }
     });
   }
 
   @override
   void dispose() {
+    _clipboardTimer?.cancel();
     _master.dispose();
     _confirm.dispose();
     _search.dispose();
@@ -55,8 +70,7 @@ class _VaultScreenState extends State<VaultScreen> {
 
   void _snack(String text) {
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(text)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
     }
   }
 
@@ -68,7 +82,12 @@ class _VaultScreenState extends State<VaultScreen> {
       _note = 'No fingerprint on this phone — master password only.';
       return true;
     }
-    return AuthService.authenticate(reason: 'Unlock your password vault');
+    try {
+      return await AuthService.authenticate(
+          reason: 'Unlock your password vault');
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _setup() async {
@@ -158,17 +177,27 @@ class _VaultScreenState extends State<VaultScreen> {
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, StateSetter setDialog) => AlertDialog(
           title: Text(existing == null ? 'Add password' : 'Edit password'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
-            TextField(controller: site, decoration: const InputDecoration(labelText: 'Site / app')),
-            TextField(controller: user, decoration: const InputDecoration(labelText: 'Username')),
-            TextField(controller: pass, obscureText: true, decoration: const InputDecoration(labelText: 'Password')),
+          content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+            TextField(
+                controller: site,
+                decoration: const InputDecoration(labelText: 'Site / app')),
+            TextField(
+                controller: user,
+                decoration: const InputDecoration(labelText: 'Username')),
+            TextField(
+                controller: pass,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Password')),
             if (error.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
               Text(error, style: const TextStyle(color: Colors.red)),
             ],
-          ]),
+          ])),
           actions: <Widget>[
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
             FilledButton(
               onPressed: () {
                 if (site.text.trim().isEmpty || pass.text.isEmpty) {
@@ -196,7 +225,9 @@ class _VaultScreenState extends State<VaultScreen> {
         _entries![index] = entry;
       }
       _entries!.sort((Map<String, String> a, Map<String, String> b) =>
-          (a['site'] ?? '').toLowerCase().compareTo((b['site'] ?? '').toLowerCase()));
+          (a['site'] ?? '')
+              .toLowerCase()
+              .compareTo((b['site'] ?? '').toLowerCase()));
     });
     await _persist();
     _snack(existing == null ? 'Password added.' : 'Password updated.');
@@ -207,10 +238,15 @@ class _VaultScreenState extends State<VaultScreen> {
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
         title: const Text('Delete this password?'),
-        content: Text('${_entries![index]['site']} will be removed from the vault.'),
+        content:
+            Text('${_entries![index]['site']} will be removed from the vault.'),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete')),
         ],
       ),
     );
@@ -230,21 +266,37 @@ class _VaultScreenState extends State<VaultScreen> {
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, StateSetter setDialog) => AlertDialog(
           title: const Text('Change master password'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
-            TextField(controller: oldC, obscureText: true, decoration: const InputDecoration(labelText: 'Current master password')),
-            TextField(controller: newC, obscureText: true, decoration: const InputDecoration(labelText: 'New master password (6+)')),
-            TextField(controller: confirmC, obscureText: true, decoration: const InputDecoration(labelText: 'Type new password again')),
+          content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+            TextField(
+                controller: oldC,
+                obscureText: true,
+                decoration: const InputDecoration(
+                    labelText: 'Current master password')),
+            TextField(
+                controller: newC,
+                obscureText: true,
+                decoration: const InputDecoration(
+                    labelText: 'New master password (6+)')),
+            TextField(
+                controller: confirmC,
+                obscureText: true,
+                decoration: const InputDecoration(
+                    labelText: 'Type new password again')),
             if (error.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
               Text(error, style: const TextStyle(color: Colors.red)),
             ],
-          ]),
+          ])),
           actions: <Widget>[
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
             FilledButton(
               onPressed: () {
                 if (newC.text.length < 6) {
-                  setDialog(() => error = 'New password must be at least 6 characters.');
+                  setDialog(() =>
+                      error = 'New password must be at least 6 characters.');
                 } else if (newC.text != confirmC.text) {
                   setDialog(() => error = 'New passwords do not match.');
                 } else {
@@ -306,7 +358,8 @@ class _VaultScreenState extends State<VaultScreen> {
               child: const Icon(Icons.add)),
       body: Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(_note),
               const SizedBox(height: 12),
@@ -318,15 +371,20 @@ class _VaultScreenState extends State<VaultScreen> {
                   controller: _master,
                   obscureText: !_showMaster,
                   decoration: InputDecoration(
-                    labelText: setup ? 'Create master password' : 'Master password',
+                    labelText:
+                        setup ? 'Create master password' : 'Master password',
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
-                      icon: Icon(_showMaster ? Icons.visibility_off : Icons.visibility),
+                      icon: Icon(_showMaster
+                          ? Icons.visibility_off
+                          : Icons.visibility),
                       tooltip: _showMaster ? 'Hide' : 'Show',
-                      onPressed: () => setState(() => _showMaster = !_showMaster),
+                      onPressed: () =>
+                          setState(() => _showMaster = !_showMaster),
                     ),
                   ),
-                  onSubmitted: (_) => setup ? null : _unlock(),
+                  onSubmitted: (_) =>
+                      _busy ? null : (setup ? _setup() : _unlock()),
                 ),
                 if (setup) ...<Widget>[
                   const SizedBox(height: 12),
@@ -338,15 +396,20 @@ class _VaultScreenState extends State<VaultScreen> {
                       labelText: 'Type master password again',
                       border: OutlineInputBorder(),
                     ),
+                    onSubmitted: (_) => _busy ? null : _setup(),
                   ),
                 ],
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: _busy ? null : (setup ? _setup : _unlock),
                   icon: _busy
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.fingerprint),
-                  label: Text(setup ? 'Create vault' : 'Unlock with fingerprint'),
+                  label:
+                      Text(setup ? 'Create vault' : 'Unlock with fingerprint'),
                 ),
               ] else ...<Widget>[
                 TextField(
@@ -368,43 +431,59 @@ class _VaultScreenState extends State<VaultScreen> {
                 const SizedBox(height: 8),
                 Expanded(
                   child: visible.isEmpty
-                      ? Center(child: Text(_entries!.isEmpty
-                          ? 'No passwords yet. Tap + to add one.'
-                          : 'Nothing matches "$q".'))
+                      ? Center(
+                          child: Text(_entries!.isEmpty
+                              ? 'No passwords yet. Tap + to add one.'
+                              : 'Nothing matches "$q".'))
                       : ListView.builder(
+                          padding: const EdgeInsets.only(bottom: 88),
                           itemCount: visible.length,
                           itemBuilder: (BuildContext ctx, int vi) {
                             final int i = visible[vi];
                             final Map<String, String> e = _entries![i];
-                            final bool shown = _revealed.contains(i);
+                            final bool shown = _revealed.contains(_entryKey(e));
                             return ListTile(
                               leading: const Icon(Icons.lock_outline),
                               title: Text(e['site'] ?? ''),
                               subtitle: Text(shown
                                   ? '${e['username'] ?? ''} • ${e['password'] ?? ''}'
                                   : (e['username'] ?? '')),
-                              trailing: Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
-                                IconButton(
-                                  icon: Icon(shown ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                                  tooltip: shown ? 'Hide password' : 'Show password',
-                                  onPressed: () => setState(() =>
-                                      shown ? _revealed.remove(i) : _revealed.add(i)),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.edit_outlined),
-                                  tooltip: 'Edit',
-                                  onPressed: () => _addOrEdit(i),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline),
-                                  tooltip: 'Delete',
-                                  onPressed: () => _delete(i),
-                                ),
-                              ]),
+                              trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    IconButton(
+                                      icon: Icon(shown
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined),
+                                      tooltip: shown
+                                          ? 'Hide password'
+                                          : 'Show password',
+                                      onPressed: () => setState(() => shown
+                                          ? _revealed.remove(_entryKey(e))
+                                          : _revealed.add(_entryKey(e))),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.edit_outlined),
+                                      tooltip: 'Edit',
+                                      onPressed: () => _addOrEdit(i),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline),
+                                      tooltip: 'Delete',
+                                      onPressed: () => _delete(i),
+                                    ),
+                                  ]),
                               onTap: () async {
                                 await Clipboard.setData(
                                     ClipboardData(text: e['password'] ?? ''));
-                                _snack('Password copied.');
+                                _snack(
+                                    'Password copied. It will be cleared from the clipboard in 45 seconds.');
+                                _clipboardTimer?.cancel();
+                                _clipboardTimer =
+                                    Timer(const Duration(seconds: 45), () {
+                                  Clipboard.setData(
+                                      const ClipboardData(text: ''));
+                                });
                               },
                             );
                           },

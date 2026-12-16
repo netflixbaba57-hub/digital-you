@@ -26,20 +26,30 @@ class _ToolsScreenState extends State<ToolsScreen> {
     _refresh();
   }
 
+  bool _testingServers = false;
+
   Future<void> _refresh() async {
-    setState(() => _loading = true);
+    if (_rows.isEmpty) setState(() => _loading = true);
     await ServerManager.load();
     final ApiService api = ApiService();
-    final Map<String, dynamic>? health = await api.getJsonOrNull('/health');
-    final Map<String, dynamic>? status = await api.getJsonOrNull('/api/status');
-    final Map<String, dynamic>? voice = await api.getJsonOrNull('/api/voice/status');
-    final Map<String, dynamic>? images = await api.getJsonOrNull('/api/images/status');
-    List<Map<String, dynamic>> categories = <Map<String, dynamic>>[];
-    try {
-      categories = await api.getMemoryCategories();
-    } catch (_) {}
+    // All checks at once, not one after another.
+    final List<Object?> all = await Future.wait<Object?>(<Future<Object?>>[
+      api.getJsonOrNull('/health'),
+      api.getJsonOrNull('/api/status'),
+      api.getJsonOrNull('/api/voice/status'),
+      api.getJsonOrNull('/api/images/status'),
+      api.getMemoryCategories().catchError((_) => <Map<String, dynamic>>[]),
+    ]);
+    final Map<String, dynamic>? health = all[0] as Map<String, dynamic>?;
+    final Map<String, dynamic>? status = all[1] as Map<String, dynamic>?;
+    final Map<String, dynamic>? voice = all[2] as Map<String, dynamic>?;
+    final Map<String, dynamic>? images = all[3] as Map<String, dynamic>?;
+    final List<Map<String, dynamic>> categories =
+        all[4] as List<Map<String, dynamic>>;
     final int memoryTotal = categories.fold<int>(
-        0, (int sum, Map<String, dynamic> c) => sum + ((c['count'] as num?)?.toInt() ?? 0));
+        0,
+        (int sum, Map<String, dynamic> c) =>
+            sum + ((c['count'] as num?)?.toInt() ?? 0));
     final String corpus = categories
         .where((Map<String, dynamic> c) => c['category'] == 'educational')
         .map((Map<String, dynamic> c) => '${c['count']}')
@@ -88,7 +98,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
         value: images == null
             ? 'Status not available'
             : images['available'] == true
-                ? 'Ready (${images['engine'] ?? 'local'}) — in chat write: flowchart banao: A -> B'
+                ? 'Ready (${images['engine'] ?? 'local'}) — in chat write: make a flowchart: A -> B'
                 : 'Not available',
         ok: images?['available'] == true,
       ),
@@ -111,15 +121,23 @@ class _ToolsScreenState extends State<ToolsScreen> {
   }
 
   Future<void> _testAllServers() async {
-    for (final ServerProfile profile in ServerManager.servers) {
-      if (!mounted) return;
-      setState(() => _serverNotes[profile.id] = 'Checking...');
+    if (_testingServers) return;
+    setState(() {
+      _testingServers = true;
+      for (final ServerProfile profile in ServerManager.servers) {
+        _serverNotes[profile.id] = 'Checking...';
+      }
+    });
+    await Future.wait(ServerManager.servers.map((ServerProfile profile) async {
       final ({bool ok, int millis, String note}) r =
           await ApiService.testServer(profile.url);
-      if (!mounted) return;
-      setState(() => _serverNotes[profile.id] =
-          r.ok ? 'Found (${r.note}, ${r.millis}ms)' : 'Not found — ${r.note}');
-    }
+      if (mounted) {
+        setState(() => _serverNotes[profile.id] = r.ok
+            ? 'Found (${r.note}, ${r.millis}ms)'
+            : 'Not found — ${r.note}');
+      }
+    }));
+    if (mounted) setState(() => _testingServers = false);
   }
 
   @override
@@ -153,12 +171,20 @@ class _ToolsScreenState extends State<ToolsScreen> {
                   ),
                 const SizedBox(height: 16),
                 const Text('Test all saved servers',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 FilledButton.icon(
-                  onPressed: _testAllServers,
-                  icon: const Icon(Icons.wifi_tethering),
-                  label: const Text('Test all server connections'),
+                  onPressed: _testingServers ? null : _testAllServers,
+                  icon: _testingServers
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.wifi_tethering),
+                  label: Text(_testingServers
+                      ? 'Checking…'
+                      : 'Test all server connections'),
                 ),
                 const SizedBox(height: 8),
                 for (final ServerProfile profile in ServerManager.servers)
