@@ -107,7 +107,7 @@ class VoiceService {
     final Directory dir = await getTemporaryDirectory();
     final String path = '${dir.path}/digital-you-voice.m4a';
     await _recorder.start(
-      const RecordConfig(encoder: AudioEncoder.aacLc, sampleRate: 16000, numChannels: 1),
+      const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 32000, sampleRate: 16000, numChannels: 1),
       path: path,
     );
     _recording = true;
@@ -174,6 +174,49 @@ class VoiceService {
     _player.onPlayerComplete.first.then((_) {
       _speaking = false;
     });
+  }
+
+  /// Stop recording and do the whole voice chat in ONE round trip:
+  /// audio -> transcript + answer + spoken reply audio.
+  /// Returns null when cancelled. Throws VoiceUnavailableException.
+  Future<Map<String, dynamic>?> stopRecordingAndVoiceChat({bool cancelled = false, bool speak = true}) async {
+    if (!_recording) return null;
+    _recording = false;
+    final String? path = await _recorder.stop();
+    if (cancelled || path == null) return null;
+    final File file = File(path);
+    if (!await file.exists() || await file.length() == 0) return null;
+    try {
+      final http.MultipartRequest req = http.MultipartRequest(
+          'POST', _uri('/api/voice/chat?speak=$speak'))
+        ..files.add(await http.MultipartFile.fromPath('audio', path));
+      if (ApiService.authToken != null) {
+        req.headers['Authorization'] = 'Bearer ${ApiService.authToken}';
+      }
+      final http.StreamedResponse streamed =
+          await req.send().timeout(const Duration(seconds: 180));
+      final http.Response r = await http.Response.fromStream(streamed);
+      if (r.statusCode == 503) throw VoiceUnavailableException(_detailFromBody(r.body));
+      if (r.statusCode == 404) {
+        // Old backend without /voice/chat: fall back to transcribe+chat.
+        throw VoiceUnavailableException('old-backend');
+      }
+      if (r.statusCode != 200) throw Exception(ApiService.friendlyHttpError(r));
+      return jsonDecode(r.body) as Map<String, dynamic>;
+    } finally {
+      try { await file.delete(); } catch (_) {}
+    }
+  }
+
+  /// Play WAV bytes (base64 from /voice/chat) immediately.
+  Future<void> playWavBase64(String b64) async {
+    if (_speaking) await stopSpeaking();
+    final Directory dir = await getTemporaryDirectory();
+    final File file = File('${dir.path}/digital-you-reply.wav');
+    await file.writeAsBytes(base64Decode(b64));
+    _speaking = true;
+    _player.onPlayerComplete.first.then((_) { _speaking = false; });
+    await _player.play(DeviceFileSource(file.path));
   }
 
   Future<void> stopSpeaking() async {

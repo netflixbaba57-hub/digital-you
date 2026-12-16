@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'screens/brain_screen.dart';
 import 'screens/conversation_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/integrations_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/memory_screen.dart';
+import 'screens/research_screen.dart';
 import 'screens/responder_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/tools_screen.dart';
@@ -146,13 +148,15 @@ class _MainShellState extends State<MainShell> {
   int _index = 0;
 
   List<Widget> get _pages => <Widget>[
-        const HomeScreen(),
+        HomeScreen(onNavigate: (int i) => setState(() => _index = i)),
         const ConversationScreen(),
         const MemoryScreen(),
         const VideoScreen(),
         const IntegrationsScreen(),
         const ResponderScreen(),
         const ToolsScreen(),
+        const BrainScreen(),
+        const ResearchScreen(),
         SettingsScreen(onLoggedOut: widget.onLoggedOut),
       ];
 
@@ -166,11 +170,13 @@ class _MainShellState extends State<MainShell> {
         destinations: const <NavigationDestination>[
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Chat'),
-          NavigationDestination(icon: Icon(Icons.psychology_outlined), selectedIcon: Icon(Icons.psychology), label: 'Memory'),
+          NavigationDestination(icon: Icon(Icons.bookmark_border), selectedIcon: Icon(Icons.bookmark), label: 'Memory'),
           NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library), label: 'Videos'),
           NavigationDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: 'Apps'),
           NavigationDestination(icon: Icon(Icons.mark_email_read_outlined), selectedIcon: Icon(Icons.mark_email_read), label: 'Responder'),
           NavigationDestination(icon: Icon(Icons.build_outlined), selectedIcon: Icon(Icons.build), label: 'Tools'),
+          NavigationDestination(icon: Icon(Icons.psychology_outlined), selectedIcon: Icon(Icons.psychology), label: 'Brain'),
+          NavigationDestination(icon: Icon(Icons.article_outlined), selectedIcon: Icon(Icons.article), label: 'Research'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
         ],
       ),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -23,11 +25,23 @@ class _VideoScreenState extends State<VideoScreen> {
   List<VideoItem> _videos = <VideoItem>[];
   bool _loading = true;
   bool _uploading = false;
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() { _poll?.cancel(); super.dispose(); }
+
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(seconds: 3), (Timer t) async {
+      await _load();
+      if (!_videos.any((VideoItem v) => !v.isDone && !v.isFailed)) t.cancel();
+    });
   }
 
   Future<void> _load() async {
@@ -70,6 +84,7 @@ class _VideoScreenState extends State<VideoScreen> {
     try {
       final VideoItem video = await _api.uploadVideo(picked.path, title: title.isEmpty ? null : title);
       await _load();
+      if (!video.isDone && !video.isFailed) _startPolling();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -78,7 +93,7 @@ class _VideoScreenState extends State<VideoScreen> {
                   ? 'Learned "${video.title}" — you can ask about it now.'
                   : video.isFailed
                       ? 'Could not learn "${video.title}": ${video.error ?? 'unknown error'}'
-                      : '"${video.title}" is still processing.',
+                      : '"${video.title}" is learning in the background. This page will update automatically.',
             ),
           ),
         );
@@ -119,6 +134,15 @@ class _VideoScreenState extends State<VideoScreen> {
               textAlign: TextAlign.center,
             ),
           ),
+          if (_videos.any((VideoItem v) => !v.isDone && !v.isFailed))
+            const Padding(
+              padding: EdgeInsets.all(8),
+              child: Row(children: <Widget>[
+                SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(width: 8),
+                Expanded(child: Text('Learning video in the background… please wait.')),
+              ]),
+            ),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
@@ -176,7 +200,7 @@ class _VideoScreenState extends State<VideoScreen> {
         icon: _uploading
             ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.upload),
-        label: Text(_uploading ? 'Learning…' : 'Upload video'),
+        label: Text(_uploading ? 'Uploading…' : 'Upload video'),
       ),
     );
   }
@@ -206,6 +230,7 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
     super.initState();
     _load();
   }
+
 
   Future<void> _load() async {
     try {

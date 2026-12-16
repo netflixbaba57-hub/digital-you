@@ -162,6 +162,9 @@ from services import attachments as attachments_svc
 from services import linked as linked_svc
 from services.auth_users import current_user_id
 from services.voice import ALLOWED_EXTENSIONS, speak_text, transcribe_file, voice_status
+from services import conversation as conv_svc
+from services import brain_profile as brain_svc
+from services import research as research_svc
 
 router = APIRouter()
 
@@ -189,6 +192,7 @@ class ChatResponse(BaseModel):
     image_base64: str | None = None  # local flowchart/poster PNG, when asked
     image_kind: str | None = None  # "flowchart" or "image"
     usage: dict | None = None  # AI provider token usage, when returned
+    remembered: list[str] = []  # facts auto-saved from this message
 
 
 class MemoryRequest(BaseModel):
@@ -323,7 +327,7 @@ def auth_me(request: Request) -> dict:
     token = header[7:] if header.lower().startswith("bearer ") else ""
     user = user_for_token(token)
     if user is None:
-        raise HTTPException(status_code=401, detail="login required")
+        raise HTTPException(status_code=401, detail="Login required")
     return {"user": user}
 
 
@@ -386,6 +390,19 @@ def remove_attachment(att_id: str) -> dict:
 def chat(req: ChatRequest) -> ChatResponse:
     # Image / flowchart requests are drawn locally and returned inside
     # the chat reply so the app shows the picture in the conversation.
+    low = req.message.lower().strip()
+    if low.startswith(("research:", "research karo", "research paper", "research on")):
+        topic = req.message.split(":", 1)[-1].strip() if ":" in req.message else req.message
+        topic = topic.replace("research paper banao", "").replace("research karo", "").strip() or req.message
+        result = research_svc.research(topic, depth="deep" if "deep" in low else "quick")
+        research_svc.remember_research(topic, result["sources"])
+        saved = research_svc.save_paper(topic, result["paper_markdown"])
+        reply = (result["paper_markdown"][:3500] +
+                 f"\n\nFull paper saved (#{saved['id']}). Open Research tab to read or share it.")
+        conv_svc.save_turn("user", req.message)
+        conv_svc.save_turn("assistant", reply)
+        return ChatResponse(reply=reply, source="research", model="internet",
+                            intent="research", tool="research", confidence=1.0)
     kind = detect_image_request(req.message)
     if kind:
         result = generate_image(req.message, kind=kind)
@@ -401,31 +418,109 @@ def chat(req: ChatRequest) -> ChatResponse:
                 image_kind=kind,
             )
         return ChatResponse(
-            reply=result.get("error", "Image nahi ban saki."),
+            reply=result.get("error", "Could not make the image."),
             source="local-image",
             model="pillow",
             intent="image_generation",
             tool=kind,
             confidence=0.0,
         )
+    remembered = conv_svc.auto_remember(req.message)
+    # Persistent history: stored turns win; client history is fallback.
     history = (
-        [{"role": t.role, "content": t.content} for t in req.history] if req.history else None
+        [{"role": t.role, "content": t.content} for t in req.history]
+        if req.history else conv_svc.recent_history(limit=20) or None
     )
+    summary = conv_svc.get_summary()
+    if summary:
+        history = [{"role": "user", "content": f"[Conversation summary] {summary}"}] + (history or [])
     message = req.message
     if req.attachment_ids:
         ctx = attachments_svc.attachment_context(
             settings.storage_dir, current_user_id.get(), req.attachment_ids)
         if ctx:
-            message = (f"{req.message}\n\nAttached file(s) ka content "
-                       f"(isi par jawab do):\n{ctx}")
+            message = (f"{req.message}\n\nAttached file content "
+                       f"(answer using this):\n{ctx}")
     prov = linked_svc.provider_chat(message, history=history)
     if prov and not prov.get("error"):
-        return ChatResponse(**prov)
+        conv_svc.save_turn("user", req.message)
+        conv_svc.save_turn("assistant", prov["reply"])
+        return ChatResponse(**{**prov, "remembered": remembered})
     result = answer(message, history=history)
+    if result.get("source") == "fallback" and result.get("intent") in ("unknown", "general_chat"):
+        brain_svc.log_gap(req.message)
+    result["remembered"] = remembered
+    conv_svc.save_turn("user", req.message)
+    conv_svc.save_turn("assistant", result["reply"])
     if prov and prov.get("error"):
         result["reply"] = (f"Note: your AI key did not work ({prov['error']}). "
                            f"This reply is from local Ollama.\n\n" + result["reply"])
     return ChatResponse(**result)
+
+
+class FeedbackRequest(BaseModel):
+    reply: str = ""
+    rating: int = 1  # 1 = good, -1 = bad
+    correction: str | None = None
+
+
+@router.get("/brain/profile")
+def brain_profile() -> dict:
+    return brain_svc.profile()
+
+
+@router.post("/brain/feedback")
+def brain_feedback(req: FeedbackRequest) -> dict:
+    return brain_svc.record_feedback(req.reply, req.rating, req.correction)
+
+
+@router.post("/brain/learning")
+def brain_learning(enabled: bool = True) -> dict:
+    return {"learning_enabled": brain_svc.set_learning(enabled)}
+
+
+@router.get("/brain/consolidate")
+def brain_consolidate() -> dict:
+    return brain_svc.consolidation()
+
+
+class ResearchRequest(BaseModel):
+    topic: str = Field(min_length=2, max_length=300)
+    depth: str = "quick"  # quick | deep
+
+
+@router.post("/research")
+def do_research(req: ResearchRequest) -> dict:
+    result = research_svc.research(req.topic, depth=req.depth)
+    remembered = research_svc.remember_research(req.topic, result["sources"])
+    saved = research_svc.save_paper(req.topic, result["paper_markdown"])
+    return {**result, "saved": saved, "remembered_count": len(remembered),
+            "sources": [{k: v for k, v in src.items() if k != "text"}
+                        for src in result["sources"]]}
+
+
+@router.get("/research/papers")
+def research_papers() -> dict:
+    return {"papers": research_svc.list_papers()}
+
+
+@router.get("/research/papers/{paper_id}")
+def research_paper(paper_id: int) -> dict:
+    paper = research_svc.get_paper(paper_id)
+    if paper is None:
+        raise HTTPException(status_code=404, detail="Paper not found.")
+    return paper
+
+
+@router.get("/chat/history")
+def chat_history(limit: int = 100) -> dict:
+    return {"history": conv_svc.recent_history(limit=limit),
+            "summary": conv_svc.get_summary()}
+
+
+@router.delete("/chat/history")
+def clear_chat_history() -> dict:
+    return {"deleted": conv_svc.clear_history()}
 
 
 @router.get("/memory")
@@ -616,6 +711,65 @@ def speak(req: SpeakRequest) -> Response:
     )
 
 
+@router.post("/voice/chat")
+def voice_chat(audio: UploadFile = File(...), language: str | None = None,
+               speak: bool = True) -> dict:
+    """One round trip: audio -> transcript -> answer -> spoken reply.
+
+    Returns {transcript, language, reply, source, audio_base64 (WAV or
+    null), timings_ms {transcribe, answer, tts, total}}. The app shows
+    the transcript + reply and plays the audio automatically.
+    """
+    import base64 as _b64
+    import time as _time
+    t0 = _time.time()
+    # Reuse transcribe endpoint logic by calling it directly.
+    result = transcribe_audio(audio=audio, language=language)
+    t_transcribe = _time.time()
+    transcript = (result.get("text") or "").strip()
+    if not transcript:
+        return {"transcript": "", "language": result.get("language"),
+                "reply": "I could not hear that. Please tap the mic and speak again.",
+                "source": "voice", "audio_base64": None,
+                "timings_ms": {"transcribe": int((t_transcribe - t0) * 1000),
+                               "answer": 0, "tts": 0,
+                               "total": int((_time.time() - t0) * 1000)}}
+    kind = detect_image_request(transcript)
+    if kind:
+        img = generate_image(transcript, kind=kind)
+        reply = img.get("reply", "Image ready.")
+        extra = {"image_base64": img.get("image_base64"), "image_kind": kind}
+        source = "local-image"
+    else:
+        remembered = conv_svc.auto_remember(transcript)
+        prov = linked_svc.provider_chat(transcript, history=conv_svc.recent_history(10) or None)
+        if prov and not prov.get("error"):
+            reply, source, extra = prov["reply"], prov.get("source", "provider"), {}
+        else:
+            ans = answer(transcript, voice=True, history=conv_svc.recent_history(10) or None)
+            reply, source, extra = ans["reply"], ans["source"], {
+                "memory_used": ans.get("memory_used"), "memory_ids": ans.get("memory_ids")}
+    conv_svc.save_turn("user", transcript)
+    conv_svc.save_turn("assistant", reply)
+    t_answer = _time.time()
+    audio_b64 = None
+    tts_error = None
+    if speak:
+        wav, reason = speak_text(reply)
+        if wav:
+            audio_b64 = _b64.b64encode(wav).decode()
+        else:
+            tts_error = reason
+    t_end = _time.time()
+    return {"transcript": transcript, "language": result.get("language"),
+            "reply": reply, "source": source, "audio_base64": audio_b64,
+            "tts_error": tts_error, "remembered": locals().get("remembered", []), **extra,
+            "timings_ms": {"transcribe": int((t_transcribe - t0) * 1000),
+                           "answer": int((t_answer - t_transcribe) * 1000),
+                           "tts": int((t_end - t_answer) * 1000),
+                           "total": int((t_end - t0) * 1000)}}
+
+
 # --- Video learning (Phase 6) ------------------------------------------------
 
 
@@ -646,7 +800,7 @@ def upload_video(
     if ext and ext not in ALLOWED_VIDEO_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"unsupported video format {ext!r}; use one of: {', '.join(sorted(ALLOWED_VIDEO_EXTENSIONS))}",
+            detail=f"unsupported video format {ext!r}. Please use MP4, MOV, MKV, WEBM, 3GP, AVI or M4V.",
         )
     if not ext:
         raise HTTPException(status_code=400, detail="uploaded file has no video extension")
@@ -679,8 +833,11 @@ def upload_video(
                 (final_name, record["id"]),
             )
             conn.commit()
-        # Synchronous-but-bounded processing (documented: Celery/async is later).
-        return process_upload(record["id"]) or record
+        # Background processing: return now, app polls GET /videos/{id}.
+        # Long videos no longer block/timeout the upload request.
+        from services.video import process_upload_background
+        process_upload_background(record["id"], current_user_id.get())
+        return get_video(record["id"]) or record
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
@@ -1073,11 +1230,16 @@ def run_complex_task(req: TaskRunRequest) -> dict:
                 "final_answer": result["reply"], "status": "done",
                 "image_base64": result["image_base64"], "image_kind": kind,
             }
+    conv_svc.auto_remember(req.instruction)
     history = (
-        [{"role": t.role, "content": t.content} for t in req.history] if req.history else None
+        [{"role": t.role, "content": t.content} for t in req.history]
+        if req.history else None
     )
     try:
-        return run_task(req.instruction, history=history)
+        result = run_task(req.instruction, history=history)
+        conv_svc.save_turn("user", req.instruction)
+        conv_svc.save_turn("assistant", result.get("final_answer", ""))
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/chat_message.dart';
 import '../services/api_service.dart';
@@ -36,6 +37,36 @@ class _ConversationScreenState extends State<ConversationScreen> {
   String? _pendingAttName;
   String? _pendingAttImage; // base64 preview when the file is an image
   bool _uploading = false;
+  bool _voiceReply = true; // spoken answer for voice messages (default ON)
+  String _voiceStage = ''; // Listening / Thinking / Speaking + seconds
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+    SharedPreferences.getInstance().then((SharedPreferences prefs) {
+      if (mounted) setState(() => _voiceReply = prefs.getBool('voice_reply') ?? true);
+    }).catchError((_) {});
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final List<Map<String, String>> history = await _api.chatHistory();
+      if (!mounted || history.isEmpty) return;
+      setState(() {
+        _messages.clear();
+        _messages.addAll(history.map((Map<String, String> t) => ChatMessage(
+              text: t['content'] ?? '', isUser: t['role'] == 'user')));
+      });
+    } catch (_) {
+      // Offline: start fresh, server history loads next time.
+    }
+  }
+
+  void _setStage(String stage) {
+    if (!mounted) return;
+    setState(() { _voiceStage = stage; });
+  }
 
   @override
   void dispose() {
@@ -47,7 +78,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
   Future<void> _send([String? text]) async {
     String message = (text ?? _controller.text).trim();
     if ((message.isEmpty && _pendingAttId == null) || _sending) return;
-    if (message.isEmpty) message = 'Is attached file ko parh kar summary batao.';
+    if (message.isEmpty) message = 'Read this attached file and give me a summary.';
     final List<String> attIds = _pendingAttId == null ? const <String>[] : <String>[_pendingAttId!];
     final String? attName = _pendingAttName;
     final String? attImage = _pendingAttImage;
@@ -98,7 +129,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
         setState(() => _messages.add(ChatMessage(
               text: reply.reply,
               isUser: false,
-              meta: reply.label,
+              meta: reply.remembered.isEmpty ? reply.label : '${reply.label} • Remembered: ${reply.remembered.join('; ')}',
               imageBase64: reply.imageBase64,
             )));
       }
@@ -133,11 +164,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
         _pendingAttImage = preview;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Attach ho gayi: ${f.name} — ab sawal likh kar bhejo.')),
+        SnackBar(content: Text('Attached: ${f.name} — now write your question and send.')),
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Attach nahi hui: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not attach: $e')));
       }
     } finally {
       if (mounted) setState(() => _uploading = false);
@@ -145,17 +176,53 @@ class _ConversationScreenState extends State<ConversationScreen> {
   }
 
   Future<void> _onMicPressed() async {
+    // Tap mic while speaking = stop speaking first.
+    if (_voice.isSpeaking || _speakingIndex >= 0) {
+      await _voice.stopSpeaking();
+      if (mounted) setState(() { _speakingIndex = -1; _voiceStage = ''; });
+      return;
+    }
     if (_recording) {
       setState(() => _recording = false);
+      _setStage('Thinking…');
+      setState(() => _sending = true);
       try {
-        final String? text = await _voice.stopRecordingAndTranscribe();
-        if (text != null && mounted) await _send(text);
+        final Map<String, dynamic>? res =
+            await _voice.stopRecordingAndVoiceChat(speak: _voiceReply);
+        if (res == null || !mounted) return;
+        final String transcript = (res['transcript'] as String? ?? '').trim();
+        final String reply = (res['reply'] as String? ?? '').trim();
+        final Map<String, dynamic> timings =
+            (res['timings_ms'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+        setState(() {
+          if (transcript.isNotEmpty) {
+            _messages.add(ChatMessage(text: transcript, isUser: true, isVoice: true));
+          }
+          _messages.add(ChatMessage(
+            text: reply, isUser: false,
+            meta: 'Voice • ${res['source'] ?? ''} • ${(timings['total'] ?? 0) / 1000}s',
+            imageBase64: res['image_base64'] as String?,
+          ));
+        });
+        final String? audio = res['audio_base64'] as String?;
+        if (_voiceReply && audio != null && audio.isNotEmpty) {
+          _setStage('Speaking… tap mic to stop');
+          setState(() => _speakingIndex = _messages.length - 1);
+          await _voice.playWavBase64(audio);
+        }
       } on VoiceUnavailableException catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+        if (e.message == 'old-backend') {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Server update needed for fast voice. Please update backend.')));
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+        }
       } catch (e) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Voice error: $e')));
+      } finally {
+        if (mounted) setState(() { _sending = false; if (!_voice.isSpeaking) { _voiceStage = ''; _speakingIndex = -1; } });
       }
       return;
     }
@@ -168,10 +235,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
       return;
     }
     setState(() => _recording = true);
+    _setStage('Listening… tap mic again to send');
   }
 
   Future<void> _cancelRecording() async {
-    await _voice.stopRecordingAndTranscribe(cancelled: true);
+    await _voice.stopRecordingAndVoiceChat(cancelled: true);
     if (mounted) setState(() => _recording = false);
   }
 
@@ -198,7 +266,28 @@ class _ConversationScreenState extends State<ConversationScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Conversation')),
+      appBar: AppBar(title: const Text('Conversation'), actions: <Widget>[
+        IconButton(
+          icon: const Icon(Icons.delete_sweep_outlined),
+          tooltip: 'Clear chat history (memories stay)',
+          onPressed: () async {
+            await _api.clearChatHistory();
+            if (mounted) setState(() => _messages.clear());
+          },
+        ),
+        Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+          const Text('Voice reply', style: TextStyle(fontSize: 12)),
+          Switch(
+            value: _voiceReply,
+            onChanged: (bool v) async {
+              setState(() => _voiceReply = v);
+              final SharedPreferences prefs = await SharedPreferences.getInstance();
+              await prefs.setBool('voice_reply', v);
+              if (!v) await _voice.stopSpeaking();
+            },
+          ),
+        ]),
+      ]),
       body: Column(
         children: <Widget>[
           Expanded(
@@ -265,6 +354,38 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                         style: Theme.of(context).textTheme.labelSmall,
                                       )),
                                 ],
+                                if (!m.isUser) ...<Widget>[
+                                  Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+                                    IconButton(
+                                      icon: const Icon(Icons.thumb_up_outlined, size: 16),
+                                      tooltip: 'Good answer',
+                                      onPressed: () => _api.brainFeedback(m.text, 1),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.thumb_down_outlined, size: 16),
+                                      tooltip: 'Wrong answer — teach the correct one',
+                                      onPressed: () async {
+                                        final TextEditingController c = TextEditingController();
+                                        final String? correction = await showDialog<String>(
+                                          context: context,
+                                          builder: (BuildContext ctx) => AlertDialog(
+                                            title: const Text('Teach the correct answer'),
+                                            content: TextField(controller: c, decoration: const InputDecoration(hintText: 'Write the correct answer')),
+                                            actions: <Widget>[
+                                              TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+                                              FilledButton(onPressed: () => Navigator.of(ctx).pop(c.text.trim()), child: const Text('Save')),
+                                            ],
+                                          ),
+                                        );
+                                        await _api.brainFeedback(m.text, -1, correction: correction);
+                                        if (mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                              const SnackBar(content: Text('Thank you. I will remember this.')));
+                                        }
+                                      },
+                                    ),
+                                  ]),
+                                ],
                                 if (m.isVoice) ...<Widget>[
                                   const SizedBox(height: 6),
                                   Text(
@@ -307,6 +428,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
               ],
             ),
           ),
+          if (_voiceStage.isNotEmpty && !_recording)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(children: <Widget>[
+                const Icon(Icons.graphic_eq, size: 18),
+                const SizedBox(width: 8),
+                Expanded(child: Text(_voiceStage)),
+                if (_voice.isSpeaking)
+                  TextButton(
+                    onPressed: () async { await _voice.stopSpeaking(); if (mounted) setState(() { _voiceStage = ''; _speakingIndex = -1; }); },
+                    child: const Text('Stop'),
+                  ),
+              ]),
+            ),
           if (_recording)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -345,11 +480,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 IconButton(
                   icon: const Icon(Icons.attach_file),
                   onPressed: (_sending || _uploading) ? null : _attach,
-                  tooltip: 'File attach karo (image/pdf/doc/xls/txt/zip...)',
+                  tooltip: 'Attach a file (image/pdf/doc/xls/txt/zip...)',
                 ),
                 IconButton(
                   icon: Icon(_recording ? Icons.mic : Icons.mic_none, color: _recording ? Colors.red : null),
-                  onPressed: _sending ? null : _onMicPressed,
+                  onPressed: (_sending && !_voice.isSpeaking && _speakingIndex < 0) ? null : _onMicPressed,
                   tooltip: 'Tap to talk',
                 ),
                 Expanded(

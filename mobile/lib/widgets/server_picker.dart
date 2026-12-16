@@ -39,11 +39,11 @@ class _ServerPickerState extends State<ServerPicker> {
   }
 
   Future<void> _test(ServerProfile profile) async {
-    setState(() => _notes[profile.id] = 'Check ho raha hai...');
+    setState(() => _notes[profile.id] = 'Checking...');
     final ({bool ok, int millis, String note}) r = await ApiService.testServer(profile.url);
     if (!mounted) return;
     setState(() => _notes[profile.id] =
-        r.ok ? 'Mil gaya (${r.note}, ${r.millis}ms)' : 'Nahi mila — ${r.note}');
+        r.ok ? 'Found (${r.note}, ${r.millis}ms)' : 'Not found — ${r.note}');
   }
 
   Future<void> _addOrEdit([ServerProfile? existing]) async {
@@ -56,7 +56,7 @@ class _ServerPickerState extends State<ServerPicker> {
       context: context,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx, StateSetter setDialog) => AlertDialog(
-          title: Text(existing == null ? 'Naya server add karo' : 'Server edit karo'),
+          title: Text(existing == null ? 'Add new server' : 'Edit server'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -93,7 +93,7 @@ class _ServerPickerState extends State<ServerPicker> {
             FilledButton(
               onPressed: () {
                 if (!ServerManager.isValidUrl(url.text)) {
-                  setDialog(() => error = 'Sahi IP/URL likho, maslan 103.177.241.50:1123');
+                  setDialog(() => error = 'Write a correct IP/URL, for example 103.177.241.50:1123');
                   return;
                 }
                 Navigator.of(ctx).pop(true);
@@ -120,7 +120,7 @@ class _ServerPickerState extends State<ServerPicker> {
     final bool? yes = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('Server delete karo?'),
+        title: const Text('Delete server?'),
         content: Text('"${profile.name}" (${profile.url}) list se hat jayega.'),
         actions: <Widget>[
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
@@ -133,7 +133,7 @@ class _ServerPickerState extends State<ServerPicker> {
     if (!mounted) return;
     if (!done) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Aakhri server delete nahi ho sakta.')),
+        const SnackBar(content: Text('You cannot delete the last server.')),
       );
       return;
     }
@@ -151,13 +151,13 @@ class _ServerPickerState extends State<ServerPicker> {
         Row(
           children: <Widget>[
             const Expanded(
-              child: Text('Server select karo',
+              child: Text('Select server',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ),
             TextButton.icon(
               onPressed: () => _addOrEdit(),
               icon: const Icon(Icons.add),
-              label: const Text('Server add karo'),
+              label: const Text('Add server'),
             ),
           ],
         ),

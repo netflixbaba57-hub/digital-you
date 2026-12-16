@@ -1,3 +1,14 @@
+## v1.3.1 — Voice chat, quick actions, video, memory, safe brain (2026-12-16)
+- Voice: one-trip POST /api/voice/chat (audio -> transcript + answer + spoken reply), auto-speak with Voice reply toggle (default on), stop by tapping mic, stage labels, Whisper beam=1 + model preload, Piper preload + spoken-text truncation, corpus fast-path answers without Ollama wait, voice Ollama num_predict limit + short-answer prompt. Home mic also answers and speaks.
+- Quick actions fixed (were empty buttons): Ask/Teach/Learn video/Link apps/Server tools/My Brain navigate to real tabs.
+- Video learning: background processing + app status polling (no upload timeout), more formats (3GP/AVI/M4V), clear English errors.
+- Memory: persistent per-user chat history (backend conversations + rolling summary), auto-remember facts/preferences/decisions/network details with "Remembered" note, history loads on app open, clear-history button (memories stay), personal facts in brain context.
+- Safe learning brain: per-user profile (facts/preferences/decisions/topics/gaps), thumbs up/down + correction learning, knowledge-gap log, learning on/off, Brain screen. Hard safety: brain only answers/remembers — no commands, sending, deleting, or network changes; harmful requests refused in simple English.
+- Owner profile: Yasir (nickname loly). Strict per-user isolation tested (history/memory/chat/attachments/videos); only shared corpus is common.
+- App UI: all Roman Urdu removed, simple easy English everywhere (corpus answers unchanged).
+- Research: internet permission module — free Wikipedia + DuckDuckGo search, cited research paper (abstract/findings/comparison/conclusion/sources with accessed date), saved per-user markdown+HTML, Research tab + chat trigger "research: topic", share paper. Only fetched URLs cited; internet failure stated honestly.
+- App version 1.3.1+6.
+
 ## Corpus 100k + training prep (2026-12-16)
 - Corpus enhance to 100,000 unique practical Q&A (network/MikroTik/pfSense/server/CCTV/PBX/textile/hospital/construction/commercial/family/office/money/English), problem->cause->check->fix->prevention style, original 220 included. Generator `corpus/generate_100k.py` (seed 42), `corpus/corpus-100k.jsonl.gz`, bulk seed `corpus/seed_100k.py` direct-to-DB (~18s local), sparse-embedding cached search (~0.2s/query at 100k, warmed at startup).
 - Training prep: `corpus/train-100k.jsonl.gz` instruction dataset, `training/train_lora.py` (GPU required, honest README), Ollama `training/Modelfile` digital-you personality model (not weight training).

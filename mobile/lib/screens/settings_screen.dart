@@ -232,7 +232,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _testStyle() async {
     try {
-      final reply = await ApiService().styleTest('Salam, kya haal hai?');
+      final reply = await ApiService().styleTest('Hello, how are you?');
       if (mounted) setState(() => _styleResult = reply);
     } catch (e) {
       if (mounted) setState(() => _styleResult = 'Style test failed: $e');
@@ -255,7 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: <Widget>[
           const Text('Servers', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          const Text('Jis server se connect karna hai wo select karo. Server badalne par logout ho jayega, phir us server par login karna hoga.'),
+          const Text('Select the server you want to connect to. Changing the server will log you out, then log in on that server.'),
           const SizedBox(height: 8),
           ServerPicker(
             onSelected: (ServerProfile profile, bool changed) async {
@@ -276,7 +276,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             controller: _sampleController,
             decoration: const InputDecoration(
               labelText: 'Add a sample message (your own words)',
-              hintText: 'Salam bhai, aaj ka kaam theek hai?',
+              hintText: 'Hello, how is work today?',
               border: OutlineInputBorder(),
             ),
             maxLines: 3,
@@ -335,7 +335,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ListTile(
             leading: const Icon(Icons.logout),
             title: Text('Logout (${ApiService.authUsername ?? 'user'})'),
-            subtitle: const Text('Doosra user apne login se aayega, tumhara data use nahi dikhega.'),
+            subtitle: const Text('Another user will use their own login. They cannot see your data.'),
             onTap: () async {
               await ApiService().logout();
               if (mounted) widget.onLoggedOut();
@@ -344,7 +344,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('About'),
-            subtitle: Text('Digital You v1.2.0 — multi-server login + Tools. Free / open-source only, no paid AI APIs. Data stays on your own PC.'),
+            subtitle: Text('Digital You v1.3.1 — voice chat, quick actions, video learning. Your data stays on your own server.'),
           ),
         ],
       ),

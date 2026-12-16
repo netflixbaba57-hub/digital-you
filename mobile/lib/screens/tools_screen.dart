@@ -54,47 +54,47 @@ class _ToolsScreenState extends State<ToolsScreen> {
       (
         title: 'Backend health',
         value: health == null
-            ? 'Nahi mila — server on hai? IP/port check karo.'
+            ? 'Not found — is the server on? Check IP/port.'
             : 'ok, version ${health['version'] ?? '?'}',
         ok: health != null,
       ),
       (
         title: 'Login',
         value: ApiService.authUsername == null
-            ? 'Login nahi hai'
+            ? 'Not logged in'
             : 'Logged in: ${ApiService.authUsername}',
         ok: ApiService.authUsername != null,
       ),
       (
         title: 'Brain (Ollama)',
         value: status == null
-            ? 'Status nahi mila'
+            ? 'Status not available'
             : '${status['ollama_model'] ?? '?'} — '
-                '${status['ollama_reachable'] == true ? 'reachable' : 'reachable nahi'}',
+                '${status['ollama_reachable'] == true ? 'reachable' : 'not reachable'}',
         ok: status?['ollama_reachable'] == true,
       ),
       (
         title: 'Voice (Whisper + Piper)',
         value: voice == null
-            ? 'Status nahi mila'
-            : 'Sunna (STT): ${voice['stt_available'] == true ? 'ready' : 'nahi'} • '
-                'Bolna (TTS): ${voice['tts_available'] == true ? 'ready' : 'nahi'} • '
-                'ffmpeg: ${voice['ffmpeg_available'] == true ? 'ready' : 'nahi'}',
+            ? 'Status not available'
+            : 'Listening (STT): ${voice['stt_available'] == true ? 'ready' : 'not ready'} • '
+                'Speaking (TTS): ${voice['tts_available'] == true ? 'ready' : 'not ready'} • '
+                'ffmpeg: ${voice['ffmpeg_available'] == true ? 'ready' : 'not ready'}',
         ok: voice?['stt_available'] == true && voice?['tts_available'] == true,
       ),
       (
         title: 'Image / flowchart',
         value: images == null
-            ? 'Status nahi mila'
+            ? 'Status not available'
             : images['available'] == true
                 ? 'Ready (${images['engine'] ?? 'local'}) — chat me "flowchart banao: A -> B" likho'
-                : 'Available nahi',
+                : 'Not available',
         ok: images?['available'] == true,
       ),
       (
         title: 'Memory / corpus',
         value: categories.isEmpty
-            ? 'Count nahi mila (login/server check karo)'
+            ? 'Count not available (check login/server)'
             : 'Total $memoryTotal memories'
                 '${corpus.isEmpty ? '' : ' • corpus (educational) $corpus'}',
         ok: categories.isNotEmpty,
@@ -112,12 +112,12 @@ class _ToolsScreenState extends State<ToolsScreen> {
   Future<void> _testAllServers() async {
     for (final ServerProfile profile in ServerManager.servers) {
       if (!mounted) return;
-      setState(() => _serverNotes[profile.id] = 'Check ho raha hai...');
+      setState(() => _serverNotes[profile.id] = 'Checking...');
       final ({bool ok, int millis, String note}) r =
           await ApiService.testServer(profile.url);
       if (!mounted) return;
       setState(() => _serverNotes[profile.id] =
-          r.ok ? 'Mil gaya (${r.note}, ${r.millis}ms)' : 'Nahi mila — ${r.note}');
+          r.ok ? 'Found (${r.note}, ${r.millis}ms)' : 'Not found — ${r.note}');
     }
   }
 
@@ -130,7 +130,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
           IconButton(
             onPressed: _loading ? null : _refresh,
             icon: const Icon(Icons.refresh),
-            tooltip: 'Dobara check karo',
+            tooltip: 'Check again',
           ),
         ],
       ),
@@ -151,7 +151,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
                     ),
                   ),
                 const SizedBox(height: 16),
-                const Text('Saare saved servers test karo',
+                const Text('Test all saved servers',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 FilledButton.icon(

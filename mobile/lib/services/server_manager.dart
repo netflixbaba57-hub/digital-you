@@ -38,7 +38,7 @@ class ServerManager {
   );
   static const ServerProfile lanPreset = ServerProfile(
     id: 'preset-lan',
-    name: 'LAN (ghar/office Wi-Fi)',
+    name: 'LAN (home/office Wi-Fi)',
     url: 'http://192.168.9.198:1123',
   );
   static const List<ServerProfile> presets = <ServerProfile>[livePreset, lanPreset];

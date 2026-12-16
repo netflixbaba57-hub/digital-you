@@ -150,8 +150,15 @@ def transcribe_file(audio_path: str | Path, language: str | None = None) -> tupl
             _whisper_model = WhisperModel(
                 settings.voice_stt_model, device="cpu", compute_type="int8"
             )
+        # Fast settings: greedy decode (beam 1) is ~2-3x faster than the
+        # default beam 5 on CPU with tiny model, quality loss negligible
+        # for short commands. Language hint: caller may pass ur/en; auto
+        # otherwise (Whisper detects Urdu/English).
         segments, info = _whisper_model.transcribe(
-            str(wav_path), language=language or None, vad_filter=True
+            str(wav_path), language=language or None, vad_filter=True,
+            beam_size=1, best_of=1, temperature=0.0,
+            condition_on_previous_text=False,
+            vad_parameters={"min_silence_duration_ms": 300},
         )
         text_parts: list[str] = []
         seg_list: list[dict] = []
@@ -191,6 +198,42 @@ def _wav_duration_seconds(path: Path) -> float:
         return 0.0
 
 
+def preload_voice_models() -> None:
+    """Warm Whisper + Piper at startup (background thread) so the first
+    mic tap does not pay model-load time. Fails soft."""
+    global _whisper_model, _piper_voice
+    try:
+        if FASTER_WHISPER_AVAILABLE and _whisper_model is None:
+            from faster_whisper import WhisperModel
+            _whisper_model = WhisperModel(
+                settings.voice_stt_model, device="cpu", compute_type="int8")
+    except Exception:
+        pass
+    try:
+        mp = _resolve_tts_model_path()
+        if PIPER_AVAILABLE and mp is not None and _piper_voice is None:
+            from piper import PiperVoice
+            _piper_voice = PiperVoice.load(str(mp))
+    except Exception:
+        pass
+
+
+def tts_text(text: str, max_chars: int = 600) -> str:
+    """Text actually spoken: first sentences up to max_chars (full reply
+    stays on screen). Long replies spoken fully = long wait."""
+    import re as _re
+    clean = _re.sub(r"\[[^\]]*\]", "", text or "").strip()
+    if len(clean) <= max_chars:
+        return clean
+    parts = _re.split(r"(?<=[.!?])\s+", clean)
+    out = ""
+    for part in parts:
+        if out and len(out) + len(part) + 1 > max_chars:
+            break
+        out = f"{out} {part}".strip()
+    return out or clean[:max_chars]
+
+
 def speak_text(text: str) -> tuple[bytes | None, str | None]:
     """Synthesise ``text`` to WAV bytes with Piper. Returns (wav_bytes, None)
     on success or (None, reason) when TTS is unavailable."""
@@ -227,7 +270,7 @@ def speak_text(text: str) -> tuple[bytes | None, str | None]:
             # config and produced an empty (44-byte) WAV. Iterate the
             # chunks and write their 16-bit PCM bytes instead.
             # (Fixed live 2026-12-10 against piper-tts 1.9.0.)
-            for chunk in _piper_voice.synthesize(text):
+            for chunk in _piper_voice.synthesize(tts_text(text)):
                 wf.writeframes(chunk.audio_int16_bytes)
         return buf.getvalue(), None
     except Exception as exc:

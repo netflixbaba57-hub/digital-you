@@ -107,9 +107,9 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
         user = user_for_token(token) if token else None
         if token and user is None:
-            return JSONResponse(status_code=401, content={"detail": "session khatam ho gaya, dobara login karo"})
+            return JSONResponse(status_code=401, content={"detail": "Session expired. Please log in again."})
         if settings.auth_required and path.startswith("/api/") and not public and user is None:
-            return JSONResponse(status_code=401, content={"detail": "login required"})
+            return JSONResponse(status_code=401, content={"detail": "Login required"})
         reset = current_user_id.set(user["id"] if user else 0)
         try:
             response = await call_next(request)
@@ -133,6 +133,9 @@ async def lifespan(_app: FastAPI):
     import threading
     from services.memory_service import warm_index
     threading.Thread(target=lambda: warm_index(), daemon=True).start()
+    # Warm Whisper + Piper so first mic tap is fast.
+    from services.voice import preload_voice_models
+    threading.Thread(target=preload_voice_models, daemon=True).start()
     yield
 
 

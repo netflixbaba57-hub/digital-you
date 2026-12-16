@@ -63,6 +63,19 @@ def _ingest(title=TITLE, transcript=TRANSCRIPT):
     return done
 
 
+def _wait_done(video_id, timeout=30):
+    """Upload is background now: poll like the app until done/failed."""
+    import time
+    deadline = time.time() + timeout
+    body = {}
+    while time.time() < deadline:
+        body = client.get(f"/api/videos/{video_id}").json()
+        if body.get("status") in ("done", "failed"):
+            return body
+        time.sleep(0.3)
+    return body
+
+
 def _delete(video_id):
     r = client.delete(f"/api/videos/{video_id}")
     assert r.status_code == 200, r.text
@@ -103,7 +116,7 @@ def test_upload_oversize_400(monkeypatch):
 def test_upload_fake_mp4_fails_honestly():
     r = _upload("fake.mp4", b"this is not a video file" * 100, title="Fake video zqx6")
     assert r.status_code == 201, r.text
-    body = r.json()
+    body = _wait_done(r.json()["id"])
     assert body["status"] == "failed"
     assert body["error"], "a failed video must carry an honest reason"
     assert not body.get("transcript")
@@ -119,7 +132,7 @@ def test_upload_fake_mov_fails_honestly_not_400():
     # processing honestly because the bytes are not a real video.
     r = _upload("fake.mov", b"not a video" * 100, title="Fake mov zqx6")
     assert r.status_code == 201, r.text
-    assert r.json()["status"] == "failed"
+    assert _wait_done(r.json()["id"])["status"] == "failed"
     _delete(r.json()["id"])
 
 
@@ -142,7 +155,7 @@ def test_upload_real_mp4_without_whisper():
     assert proc.returncode == 0, proc.stderr
     r = _upload("real.mp4", tmp.read_bytes(), title="Real one second zqx6")
     assert r.status_code == 201, r.text
-    body = r.json()
+    body = _wait_done(r.json()["id"])
     assert body["status"] == "failed"
     assert "faster-whisper" in body["error"].lower() or "transcription" in body["error"].lower(), body["error"]
     assert body.get("duration_seconds") is not None
@@ -241,7 +254,7 @@ def test_ask_failed_video_is_unavailable():
     r = _upload("fake2.mp4", b"not a video" * 100, title="Fake ask zqx6")
     video_id = r.json()["id"]
     try:
-        assert r.json()["status"] == "failed"
+        assert _wait_done(video_id)["status"] == "failed"
         ask = client.post(f"/api/videos/{video_id}/ask", json={"question": "what is this about?"})
         assert ask.status_code == 200, ask.text
         assert ask.json()["source"] == "unavailable"

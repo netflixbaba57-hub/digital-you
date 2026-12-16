@@ -34,7 +34,7 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
       _error = '';
     } catch (_) {
       _bytes = null;
-      _error = 'Image khul nahi saki (data kharab hai). Dobara banao ya retry karo.';
+      _error = 'Could not open image (bad data). Please try again.';
     }
   }
 
@@ -46,13 +46,13 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
       await Gal.putImageBytes(_bytes!, name: 'digital-you-${DateTime.now().millisecondsSinceEpoch}');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Gallery me save ho gayi hai.')),
+          const SnackBar(content: Text('Saved to gallery.')),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Save nahi hui: $e — Share se bhi save kar sakte ho.')),
+          SnackBar(content: Text('Could not save: $e — you can also save with Share.')),
         );
       }
     }
@@ -77,8 +77,8 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
         foregroundColor: Colors.white,
         title: Text(widget.title),
         actions: <Widget>[
-          IconButton(onPressed: _bytes == null ? null : _save, icon: const Icon(Icons.download), tooltip: 'Gallery me save karo'),
-          IconButton(onPressed: _bytes == null ? null : _share, icon: const Icon(Icons.share), tooltip: 'Share karo'),
+          IconButton(onPressed: _bytes == null ? null : _save, icon: const Icon(Icons.download), tooltip: 'Save to gallery'),
+          IconButton(onPressed: _bytes == null ? null : _share, icon: const Icon(Icons.share), tooltip: 'Share'),
         ],
       ),
       body: Center(
@@ -107,7 +107,7 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
                   fit: BoxFit.contain,
                   errorBuilder: (BuildContext c, Object e, StackTrace? s) => const Padding(
                     padding: EdgeInsets.all(32),
-                    child: Text('Image khul nahi saki. Back ja kar dobara try karo.',
+                    child: Text('Could not open image. Go back and try again.',
                         style: TextStyle(color: Colors.white), textAlign: TextAlign.center),
                   ),
                 ),
@@ -138,7 +138,7 @@ class ChatImage extends StatelessWidget {
         children: <Widget>[
           Icon(Icons.broken_image, size: 20),
           SizedBox(width: 6),
-          Text('Image khul nahi saki'),
+          Text('Could not open image'),
         ],
       );
     }
@@ -170,7 +170,7 @@ class ChatImage extends StatelessWidget {
                   children: <Widget>[
                     Icon(Icons.zoom_in, color: Colors.white, size: 16),
                     SizedBox(width: 4),
-                    Text('Tap: bara karo', style: TextStyle(color: Colors.white, fontSize: 12)),
+                    Text('Tap to zoom', style: TextStyle(color: Colors.white, fontSize: 12)),
                   ],
                 ),
               ),

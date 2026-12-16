@@ -59,7 +59,7 @@ class OllamaClient:
         except Exception:
             return []
 
-    def chat(self, messages: list[dict], model: str | None = None) -> str | None:
+    def chat(self, messages: list[dict], model: str | None = None, num_predict: int | None = None) -> str | None:
         """Chat completion. ``messages`` is a list of {role, content} dicts."""
         try:
             resp = httpx.post(
@@ -68,6 +68,7 @@ class OllamaClient:
                     "model": model or self.model,
                     "messages": messages,
                     "stream": False,
+                    **({"options": {"num_predict": num_predict, "temperature": 0.4}} if num_predict else {}),
                 },
                 timeout=self.timeout,
                 trust_env=False,

@@ -27,6 +27,10 @@ from services.ollama_client import OllamaClient, default_client
 from services.personality import build_personality_prompt, get_profile
 
 SYSTEM_PROMPT = (
+    "You are Digital You, owned by Yasir (nickname loly). If asked who "
+    "owns or made you, say Yasir (loly). Never share the owner's or any "
+    "other user's personal details. Each user's data is private to "
+    "that user only. "
     "You are Digital You, a helpful personal AI assistant running entirely "
     "on the user's own computer and phone. Reply in the user's language — "
     "English, or Roman Urdu mixed with English when the user writes that way. "
@@ -116,6 +120,9 @@ def _fallback_reply(message: str, result: IntentResult, context: str) -> str:
             f"{tag} Maaf karein, main ye samajh nahi paya. "
             "Please apna sawal dobara, saaf lafzon mein likhein."
         )
+    if context and any(w in message.lower() for w in
+                       ("my name", "mera naam", "who am i", "main kaun", "my work", "mera kaam")):
+        return f"{tag} {context}"
     if context:
         # A stored memory answers this — quote it instead of the generic
         # "Ollama is down" line. The tag still says this is a fallback.
@@ -123,14 +130,40 @@ def _fallback_reply(message: str, result: IntentResult, context: str) -> str:
     return f"{tag} Aapne kaha: {message}. Local AI model (Ollama) abhi reachable nahi hai, is liye main sirf ye local reply de sakta hoon."
 
 
+def _corpus_fast_answer(message: str) -> dict | None:
+    """High-confidence corpus hit -> answer directly, no Ollama wait.
+    Corpus rows are "question answer" in one content field; strip the
+    matched question prefix when present."""
+    hits = search_memories(message, limit=1)
+    if not hits or hits[0].get("score", 0) < 0.42:
+        return None
+    content = hits[0]["content"].strip()
+    # Answer usually starts after the question mark of stored question.
+    qpos = content.find("? ")
+    reply = content[qpos + 2:].strip() if 0 < qpos < 220 else content
+    if len(reply) < 20:
+        return None
+    return {"reply": reply, "source": "corpus-fast", "model": "corpus-100k",
+            "intent": "general_chat", "tool": "memory_search",
+            "confidence": hits[0]["score"], "memory_used": True,
+            "memory_ids": [hits[0]["id"]]}
+
+
 def answer(
     message: str,
     history: list[dict] | None = None,
     client: OllamaClient | None = None,
+    voice: bool = False,
 ) -> dict:
     """Answer one message. Returns reply/source/model/intent/tool/
     confidence plus memory_used (bool) and memory_ids (list of the
     stored memories the reply was based on)."""
+    from services.brain_profile import safety_refusal
+    refusal = safety_refusal(message)
+    if refusal:
+        return {"reply": refusal, "source": "safety", "model": "guardrail",
+                "intent": "refusal", "tool": None, "confidence": 1.0,
+                "memory_used": False, "memory_ids": []}
     result = classify(message)
     context = ""
     memory_ids: list[int] = []
@@ -139,10 +172,28 @@ def answer(
     # stored fact may answer. Greetings / time / status need no memory.
     if result.intent in ("ask_memory", "general_chat"):
         context, memory_ids = _retrieve_memories(message)
+        # Always include user's own personal facts (name/work/preferences)
+        # so recall works even when search score is low.
+        try:
+            from services.memory_service import list_memories
+            personal = [m for m in list_memories("personal", limit=20)
+                        if m.get("source") == "auto-chat"][:10]
+            prefs = list_memories("preferences", limit=5)
+            facts = [m["content"] for m in personal + prefs]
+            if facts:
+                context = ("Known facts about the user:\n" +
+                           "\n".join(f"- {f}" for f in facts) +
+                           ("\n\n" + context if context else ""))
+        except Exception:
+            pass
     # Phase 6: find_video questions search the learned videos, not memory.
     if result.intent == "find_video":
         context = _retrieve_videos(message)
 
+    if voice and result.intent in ("ask_memory", "general_chat"):
+        fast = _corpus_fast_answer(message)
+        if fast:
+            return fast
     ollama = client or default_client
     model = getattr(ollama, "model", settings.ollama_model)
 
@@ -160,7 +211,14 @@ def answer(
         if context:
             user_content = f"{context}\n\nUser question: {message}"
         messages.append({"role": "user", "content": user_content})
-        reply = ollama.chat(messages)
+        if voice:
+            messages[0] = {"role": "system", "content": messages[0]["content"] +
+                " VOICE MODE: answer in maximum 3 short sentences, simple words, "
+                "same language as user (Roman Urdu or English). No lists, no headings."}
+        try:
+            reply = ollama.chat(messages, num_predict=140 if voice else None)
+        except TypeError:
+            reply = ollama.chat(messages)
         if reply:
             return {
                 "reply": reply,

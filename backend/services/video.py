@@ -46,7 +46,7 @@ from services.memory_service import (
 from services.ollama_client import default_client
 from services.voice import ffmpeg_available, transcribe_file
 
-ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm"}
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".3gp", ".avi", ".m4v"}
 
 # Statuses stored on the videos row.
 STATUS_PROCESSING = "processing"
@@ -317,6 +317,23 @@ def ingest_transcript(video_id: int, transcript: str) -> dict | None:
     if done is not None:
         done["summary_method"] = method
     return done
+
+
+def process_upload_background(video_id: int, user_id: int) -> None:
+    """Run pipeline in a thread so upload returns fast; app polls status.
+    User context must be restored in the thread for isolation."""
+    import threading
+    def _run():
+        current_user_id.set(user_id)
+        try:
+            process_upload(video_id)
+        except Exception as exc:  # never leave row stuck in processing
+            try:
+                _set_status(video_id, STATUS_FAILED,
+                            error=f"processing failed: {exc}")
+            except Exception:
+                pass
+    threading.Thread(target=_run, daemon=True).start()
 
 
 def process_upload(video_id: int) -> dict | None:

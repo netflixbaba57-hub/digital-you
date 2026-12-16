@@ -29,6 +29,7 @@ class ChatReply {
     this.memoryIds = const <int>[],
     this.imageBase64,
     this.imageKind,
+    this.remembered = const <String>[],
   });
 
   factory ChatReply.fromJson(Map<String, dynamic> json) => ChatReply(
@@ -42,6 +43,7 @@ class ChatReply {
         memoryIds: (json['memory_ids'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => (e as num).toInt()).toList(),
         imageBase64: json['image_base64'] as String?,
         imageKind: json['image_kind'] as String?,
+        remembered: (json['remembered'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
       );
 
   final String reply;
@@ -57,6 +59,7 @@ class ChatReply {
   /// asked the chat to make an image or flowchart.
   final String? imageBase64;
   final String? imageKind;
+  final List<String> remembered;
 
   /// Short label shown under the assistant's message, e.g. "Ollama • llama3.1:8b".
   String get label {
@@ -401,13 +404,13 @@ class ApiService {
   /// show a raw exception or crash on a bad URL / offline server.
   static String friendlyError(Object e) {
     if (e is TimeoutException) {
-      return 'Server ne waqt par jawab nahi diya. Server on hai? Dobara try karo.';
+      return 'Server did not reply in time. Is the server on? Try again.';
     }
     if (e is SocketException || e is http.ClientException) {
-      return 'Server se rabta nahi hua. IP/port, Wi-Fi ya mobile data check karo.';
+      return 'Could not reach the server. Check IP/port, Wi-Fi or mobile data.';
     }
     if (e is FormatException) {
-      return 'Server ka jawab samajh nahi aaya. Sahi Digital You server select karo.';
+      return 'Could not understand the server reply. Select the correct Digital You server.';
     }
     return e.toString().replaceFirst('Exception: ', '');
   }
@@ -421,15 +424,15 @@ class ApiService {
       }
     } catch (_) {}
     if (r.statusCode == 401 || r.statusCode == 403) {
-      return 'Login expire ho gaya hai — dobara login karo.';
+      return 'Login expired — please log in again.';
     }
-    if (r.statusCode == 404) return 'Ye cheez server par nahi mili (404).';
+    if (r.statusCode == 404) return 'Not found on the server (404).';
     if (r.statusCode >= 500) {
       return detail.isEmpty
-          ? 'Server error (${r.statusCode}) — thodi dair baad try karo.'
+          ? 'Server error (${r.statusCode}) — try again later.'
           : 'Server error: $detail';
     }
-    return detail.isEmpty ? 'Request fail ho gayi (${r.statusCode}).' : detail;
+    return detail.isEmpty ? 'Request failed (${r.statusCode}).' : detail;
   }
 
   /// Loads the session token saved for the SELECTED server only —
@@ -626,6 +629,58 @@ class ApiService {
     }
   }
 
+  Future<Map<String, dynamic>> research(String topic, String depth) async {
+    final http.Response r = await http.post(_uri('/api/research'), headers: _headers,
+        body: jsonEncode(<String, String>{'topic': topic, 'depth': depth}))
+        .timeout(const Duration(seconds: 180));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<List<dynamic>> researchPapers() async {
+    final http.Response r = await http.get(_uri('/api/research/papers'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return (jsonDecode(r.body) as Map<String, dynamic>)['papers'] as List<dynamic>? ?? <dynamic>[];
+  }
+
+  Future<Map<String, dynamic>> researchPaper(int id) async {
+    final http.Response r = await http.get(_uri('/api/research/papers/$id'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> brainProfile() async {
+    final http.Response r = await http.get(_uri('/api/brain/profile'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<void> setBrainLearning(bool enabled) async {
+    final http.Response r = await http.post(_uri('/api/brain/learning?enabled=$enabled'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+  }
+
+  Future<void> brainFeedback(String reply, int rating, {String? correction}) async {
+    await http.post(_uri('/api/brain/feedback'), headers: _headers,
+        body: jsonEncode(<String, dynamic>{'reply': reply, 'rating': rating, 'correction': correction}))
+        .timeout(const Duration(seconds: 10));
+  }
+
+  Future<List<Map<String, String>>> chatHistory() async {
+    final http.Response r = await http.get(_uri('/api/chat/history?limit=100'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    final List<dynamic> items = (jsonDecode(r.body) as Map<String, dynamic>)['history'] as List<dynamic>? ?? <dynamic>[];
+    return items.map((dynamic e) {
+      final Map<String, dynamic> m = e as Map<String, dynamic>;
+      return <String, String>{'role': m['role'] as String? ?? 'user', 'content': m['content'] as String? ?? ''};
+    }).toList();
+  }
+
+  Future<void> clearChatHistory() async {
+    final http.Response r = await http.delete(_uri('/api/chat/history'), headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+  }
+
   Future<ChatReply> sendChat(String message, {List<Map<String, String>>? history, List<String> attachmentIds = const <String>[]}) async {
     final http.Response r = await http
         .post(
@@ -747,7 +802,7 @@ class ApiService {
     request.headers.addAll(_authHeaders);
     if (title != null && title.trim().isNotEmpty) request.fields['title'] = title.trim();
     request.files.add(await http.MultipartFile.fromPath('video', filePath));
-    final http.StreamedResponse streamed = await request.send().timeout(const Duration(minutes: 10));
+    final http.StreamedResponse streamed = await request.send().timeout(const Duration(minutes: 5));
     final http.Response r = await http.Response.fromStream(streamed);
     if (r.statusCode != 201) throw Exception(friendlyHttpError(r));
     return VideoItem.fromJson(jsonDecode(r.body) as Map<String, dynamic>);

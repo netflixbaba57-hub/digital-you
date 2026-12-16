@@ -13,3 +13,4 @@ cryptography==44.0.0
 # so a failed voice install can never break chat/memory. See that file.
 Pillow==11.0.0
 pypdf==5.1.0  # PDF attachment text extraction
+requests

@@ -10,7 +10,8 @@ import '../widgets/mic_button.dart';
 /// discards the recording. If Whisper is not installed on the backend the
 /// app shows the backend's honest message instead of a fake transcript.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.onNavigate});
+  final void Function(int index)? onNavigate;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -23,6 +24,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _voiceStatus = 'Checking voice…';
   bool _listening = false;
   String? _lastTranscript;
+  String? _lastReply;
   List<NotificationItem> _notifications = <NotificationItem>[];
   String? _notificationsError;
 
@@ -80,15 +82,20 @@ class _HomeScreenState extends State<HomeScreen> {
       // Stop and transcribe.
       setState(() => _listening = false);
       try {
-        final String? text = await _voice.stopRecordingAndTranscribe();
+        final Map<String, dynamic>? res = await _voice.stopRecordingAndVoiceChat();
         if (!mounted) return;
-        if (text == null) {
+        if (res == null || (res['transcript'] as String? ?? '').isEmpty) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Nothing heard — try again, a little closer to the mic.')),
           );
           return;
         }
-        setState(() => _lastTranscript = text);
+        setState(() {
+          _lastTranscript = res['transcript'] as String?;
+          _lastReply = res['reply'] as String?;
+        });
+        final String? audio = res['audio_base64'] as String?;
+        if (audio != null && audio.isNotEmpty) await _voice.playWavBase64(audio);
       } on VoiceUnavailableException catch (e) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -110,7 +117,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _cancelRecording() async {
-    await _voice.stopRecordingAndTranscribe(cancelled: true);
+    await _voice.stopRecordingAndVoiceChat(cancelled: true);
     if (!mounted) return;
     setState(() => _listening = false);
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Recording cancelled.')));
@@ -225,6 +232,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ],
+            if (_lastReply != null) ...<Widget>[
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.smart_toy_outlined),
+                  title: const Text('Digital You'),
+                  subtitle: Text(_lastReply!),
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             const Text('Quick actions', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
@@ -232,9 +249,12 @@ class _HomeScreenState extends State<HomeScreen> {
               spacing: 8,
               runSpacing: 8,
               children: <Widget>[
-                ActionChip(label: const Text('Ask something'), avatar: const Icon(Icons.chat, size: 18), onPressed: () {}),
-                ActionChip(label: const Text('Teach me'), avatar: const Icon(Icons.school, size: 18), onPressed: () {}),
-                ActionChip(label: const Text('Learn a video'), avatar: const Icon(Icons.video_call, size: 18), onPressed: () {}),
+                ActionChip(label: const Text('Ask something'), avatar: const Icon(Icons.chat, size: 18), onPressed: () => widget.onNavigate?.call(1)),
+                ActionChip(label: const Text('Teach me'), avatar: const Icon(Icons.school, size: 18), onPressed: () => widget.onNavigate?.call(2)),
+                ActionChip(label: const Text('Learn a video'), avatar: const Icon(Icons.video_call, size: 18), onPressed: () => widget.onNavigate?.call(3)),
+                ActionChip(label: const Text('Link your apps'), avatar: const Icon(Icons.hub, size: 18), onPressed: () => widget.onNavigate?.call(4)),
+                ActionChip(label: const Text('My Brain'), avatar: const Icon(Icons.psychology, size: 18), onPressed: () => widget.onNavigate?.call(7)),
+                ActionChip(label: const Text('Server tools'), avatar: const Icon(Icons.build, size: 18), onPressed: () => widget.onNavigate?.call(6)),
               ],
             ),
             const SizedBox(height: 24),
@@ -243,8 +263,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 leading: Icon(Icons.info_outline),
                 title: Text('Phase 3 — Voice control'),
                 subtitle: Text(
-                  'Tap the mic to talk: the phone records, your PC transcribes '
-                  'it with Whisper and can speak replies back with Piper. '
+                  'Tap the mic and speak. Digital You will answer and speak the reply. '
                   'No wake word yet (openWakeWord is optional, not bundled), '
                   'and no cloud service is used for voice.',
                 ),

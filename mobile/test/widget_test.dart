@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:digital_you/main.dart';
+import 'package:digital_you/screens/home_screen.dart';
 import 'package:digital_you/screens/image_viewer_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   imageViewerTests();
+  quickActionTests();
   testWidgets('Fresh install shows login page with server list', (WidgetTester tester) async {
     // The app reads the biometric-lock flag from SharedPreferences on
     // startup; without mock values that call never completes in a
@@ -28,17 +30,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 100));
-    // No saved token on a fresh install -> login page lazmi aana chahiye,
+    // Fresh install must show the login page,
     // with the live-IP and LAN server presets to connect to.
     expect(find.text('Digital You login'), findsOneWidget);
-    expect(find.text('Server select karo'), findsOneWidget);
+    expect(find.text('Select server'), findsOneWidget);
     expect(find.text('Live IP (internet)'), findsOneWidget);
-    expect(find.text('LAN (ghar/office Wi-Fi)'), findsOneWidget);
+    expect(find.text('LAN (home/office Wi-Fi)'), findsOneWidget);
     expect(find.text('Login'), findsOneWidget);
   });
 }
 
-// v1.2.1: chat image tap -> fullscreen viewer khulta hai.
+// Chat image tap opens the fullscreen viewer.
 
 const String _png1x1 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
@@ -48,8 +50,8 @@ void imageViewerTests() {
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: ChatImage(imageBase64: _png1x1, title: 'Network Diagram'))),
     );
-    expect(find.text('Tap: bara karo'), findsOneWidget);
-    await tester.tap(find.text('Tap: bara karo'), warnIfMissed: false);
+    expect(find.text('Tap to zoom'), findsOneWidget);
+    await tester.tap(find.text('Tap to zoom'), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerScreen), findsOneWidget);
     expect(find.byType(InteractiveViewer), findsOneWidget);
@@ -57,5 +59,26 @@ void imageViewerTests() {
     expect(find.byIcon(Icons.share), findsOneWidget);
     // sanity: base64 decodes
     expect(base64Decode(_png1x1), isA<Uint8List>());
+  });
+}
+
+void quickActionTests() {
+  testWidgets('Quick actions navigate', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    int? nav;
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(onNavigate: (int i) => nav = i)));
+    await tester.pump(const Duration(milliseconds: 100));
+    for (final (String label, int index) in <(String, int)>[
+      ('Ask something', 1), ('Teach me', 2), ('Learn a video', 3),
+      ('Link your apps', 4), ('Server tools', 6),
+    ]) {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pump();
+      expect(nav, index, reason: label);
+    }
   });
 }

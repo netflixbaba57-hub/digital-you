@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     auth_required: bool = False
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
+    owner_name: str = "Yasir"  # app owner (nickname loly)
+    owner_nickname: str = "loly"
     brain_max_history: int = 10
     chat_timeout_seconds: float = 60.0
     # Voice (Phase 3). faster-whisper model name ("tiny"/"base"/"small") and

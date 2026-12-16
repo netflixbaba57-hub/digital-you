@@ -35,20 +35,20 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _testConnection() async {
-    setState(() => _connNote = 'Server check ho raha hai...');
+    setState(() => _connNote = 'Checking server...');
     final ({bool ok, int millis, String note}) r =
         await ApiService.testServer(ServerManager.selected.url);
     if (!mounted) return;
     setState(() => _connNote = r.ok
-        ? 'Server mil gaya: ${ServerManager.selected.url} (${r.note}, ${r.millis}ms)'
-        : 'Server nahi mila: ${ServerManager.selected.url} — ${r.note}');
+        ? 'Server found: ${ServerManager.selected.url} (${r.note}, ${r.millis}ms)'
+        : 'Server not found: ${ServerManager.selected.url} — ${r.note}');
   }
 
   Future<void> _submit() async {
     final String username = _username.text.trim().toLowerCase();
     final String password = _password.text;
     if (username.length < 3 || password.length < 6) {
-      setState(() => _error = 'Username kam se kam 3 aur password 6 characters ka ho.');
+      setState(() => _error = 'Username must be at least 3 characters and password at least 6.');
       return;
     }
     setState(() {
@@ -81,13 +81,13 @@ class _LoginScreenState extends State<LoginScreen> {
               const Icon(Icons.lock_person, size: 64),
               const SizedBox(height: 16),
               Text(
-                _registerMode ? 'Naya account banao' : 'Digital You login',
+                _registerMode ? 'Create new account' : 'Digital You login',
                 style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 8),
               const Text(
-                'Har user ka alag login hai. Tumhara data sirf tumhe dikhega, kisi aur ko nahi.',
+                'Every user has a separate login. Only you can see your data.',
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 20),
@@ -102,7 +102,7 @@ class _LoginScreenState extends State<LoginScreen> {
               TextButton.icon(
                 onPressed: _busy ? null : _testConnection,
                 icon: const Icon(Icons.wifi_tethering),
-                label: const Text('Selected server ka connection test karo'),
+                label: const Text('Test selected server connection'),
               ),
               if (_connNote.isNotEmpty)
                 Text(_connNote, textAlign: TextAlign.center),
@@ -140,9 +140,9 @@ class _LoginScreenState extends State<LoginScreen> {
               FilledButton(
                 onPressed: _busy ? null : _submit,
                 child: Text(_busy
-                    ? 'Wait karo...'
+                    ? 'Please wait...'
                     : _registerMode
-                        ? 'Account banao'
+                        ? 'Create account'
                         : 'Login'),
               ),
               const SizedBox(height: 8),
@@ -154,8 +154,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           _error = '';
                         }),
                 child: Text(_registerMode
-                    ? 'Pehle se account hai? Login karo'
-                    : 'Naya user ho? Account banao'),
+                    ? 'Already have an account? Log in'
+                    : 'Naya user ho? Create account'),
               ),
             ],
           ),
