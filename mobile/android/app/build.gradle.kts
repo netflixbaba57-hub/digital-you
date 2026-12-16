@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.example.digital_you"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = maxOf(flutter.compileSdkVersion, 37) // flutter_local_notifications 23
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
