@@ -128,6 +128,11 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 async def lifespan(_app: FastAPI):
     Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
     init_db()
+    # Warm the 100k-corpus search index in background so the first
+    # chat is not slow (index build ~5s at 100k rows).
+    import threading
+    from services.memory_service import warm_index
+    threading.Thread(target=lambda: warm_index(), daemon=True).start()
     yield
 
 

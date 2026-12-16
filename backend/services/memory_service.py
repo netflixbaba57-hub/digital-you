@@ -24,6 +24,7 @@ creating a second row — the same fact is never stored twice.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
 import math
 import re
@@ -120,26 +121,94 @@ def cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+def embed_sparse(text: str, dim: int | None = None) -> dict[int, float]:
+    """Sparse form of embed(): only non-zero buckets. 100k rows of dense
+    256-float JSON would be ~200MB; sparse is ~10x smaller and scoring
+    only touches the query's buckets."""
+    return {i: v for i, v in enumerate(embed(text, dim)) if v}
+
+def encode_embedding(vec) -> str:
+    if isinstance(vec, dict):
+        sparse = vec
+    else:
+        sparse = {i: v for i, v in enumerate(vec) if v}
+    return json.dumps({"s": {str(i): round(v, 6) for i, v in sparse.items()}})
+
+def decode_embedding(raw) -> dict[int, float] | None:
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if isinstance(data, dict) and "s" in data:
+        return {int(i): float(v) for i, v in data["s"].items()}
+    if isinstance(data, list):  # legacy dense format
+        return {i: float(v) for i, v in enumerate(data) if v}
+    return None
+
+def _score(qsparse: dict[int, float], sparse: dict[int, float]) -> float:
+    return sum(v * sparse.get(i, 0.0) for i, v in qsparse.items())
+
+# In-memory index cache for 100k-scale search. Keyed by (count, max id,
+# max updated_at) so external bulk seeding is picked up automatically;
+# local writes also clear it explicitly.
+_INDEX_CACHE: dict = {"key": None, "rows": []}
+
+def _invalidate_index() -> None:
+    _INDEX_CACHE["key"] = None
+    _INDEX_CACHE["rows"] = []
+
+def warm_index() -> int:
+    """Pre-load the search index (call at startup in a thread)."""
+    init_db()
+    with get_connection() as conn:
+        return len(_load_index(conn))
+
+def _load_index(conn) -> list[tuple]:
+    key_row = conn.execute(
+        "SELECT COUNT(*), COALESCE(MAX(id),0), COALESCE(MAX(updated_at),'') FROM memories"
+    ).fetchone()
+    key = tuple(key_row)
+    if _INDEX_CACHE["key"] == key:
+        return _INDEX_CACHE["rows"]
+    rows = []
+    for row in conn.execute(
+        "SELECT id, category, user_id, source, embedding FROM memories"
+    ).fetchall():
+        sparse = decode_embedding(row["embedding"])
+        if sparse is None:
+            content = conn.execute(
+                "SELECT content FROM memories WHERE id = ?", (row["id"],)
+            ).fetchone()["content"]
+            sparse = embed_sparse(str(content))
+            conn.execute("UPDATE memories SET embedding = ? WHERE id = ?",
+                         (encode_embedding(sparse), row["id"]))
+        rows.append((row["id"], row["category"], row["user_id"], row["source"], sparse))
+    conn.commit()
+    _INDEX_CACHE["key"] = key
+    _INDEX_CACHE["rows"] = rows
+    return rows
+
+
 def _row_to_dict(row) -> dict:
     d = dict(row)
     d.pop("embedding", None)  # never expose the raw vector over the API
     return d
 
 
-def _backfill_embedding(conn, row) -> list[float]:
+def _backfill_embedding(conn, row) -> dict[int, float]:
     """Compute + store the embedding for a row that has none (e.g. a
     Phase 1–4 memory written before embeddings existed)."""
-    if row["embedding"]:
-        try:
-            return json.loads(row["embedding"])
-        except (ValueError, TypeError):
-            pass
-    vec = embed(str(row["content"]))
+    sparse = decode_embedding(row["embedding"])
+    if sparse is not None:
+        return sparse
+    sparse = embed_sparse(str(row["content"]))
     conn.execute(
         "UPDATE memories SET embedding = ? WHERE id = ?",
-        (json.dumps([round(v, 6) for v in vec]), row["id"]),
+        (encode_embedding(sparse), row["id"]),
     )
-    return vec
+    return sparse
 
 
 def add_memory(category: str, content: str, source: str | None = None) -> dict:
@@ -154,18 +223,21 @@ def add_memory(category: str, content: str, source: str | None = None) -> dict:
     content = content.strip()
     if not content:
         raise ValueError("content must not be empty")
-    vec = embed(content)
+    vec = embed_sparse(content)
     with get_connection() as conn:
-        # Duplicate check: most similar existing memory, any category.
-        rows = conn.execute("SELECT * FROM memories WHERE user_id = ?", (current_user_id.get(),)).fetchall()
-        best: tuple[float, object] | None = None
-        for row in rows:
-            other = _backfill_embedding(conn, row)
-            score = cosine(vec, other)
+        # Duplicate check via cached sparse index (own rows only) —
+        # O(rows x query buckets), fast even with a 100k shared corpus.
+        uid = current_user_id.get()
+        best: tuple[float, int] | None = None
+        for rid, _cat, ruid, _src, sparse in _load_index(conn):
+            if ruid != uid:
+                continue
+            score = _score(vec, sparse)
             if best is None or score > best[0]:
-                best = (score, row)
+                best = (score, rid)
         if best is not None and best[0] >= settings.memory_duplicate_threshold:
-            existing = best[1]
+            existing = conn.execute(
+                "SELECT * FROM memories WHERE id = ?", (best[1],)).fetchone()
             new_source = source or existing["source"]
             conn.execute(
                 "UPDATE memories SET source = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -176,15 +248,17 @@ def add_memory(category: str, content: str, source: str | None = None) -> dict:
             merged = _row_to_dict(row)
             merged["duplicate"] = True
             merged["similarity"] = round(best[0], 3)
+            _invalidate_index()
             return merged
         cur = conn.execute(
             "INSERT INTO memories (category, content, source, embedding, user_id) VALUES (?, ?, ?, ?, ?)",
-            (category, content, source, json.dumps([round(v, 6) for v in vec]), current_user_id.get()),
+            (category, content, source, encode_embedding(vec), current_user_id.get()),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM memories WHERE id = ?", (cur.lastrowid,)).fetchone()
         created = _row_to_dict(row)
         created["duplicate"] = False
+        _invalidate_index()
         return created
 
 
@@ -211,31 +285,37 @@ def list_memories(category: str | None = None, limit: int = 100, q: str | None =
 
 
 def search_memories(query: str, category: str | None = None, limit: int = 10) -> list[dict]:
-    """Semantic search: rank memories by cosine similarity to ``query``."""
+    """Semantic search over the cached sparse index (100k-ready).
+
+    Scores only the query's non-zero buckets per row, filters by
+    visibility/category, and fetches full content only for the top hits.
+    """
     init_db()
-    qvec = embed(query)
-    if not any(qvec):
+    qsparse = embed_sparse(query)
+    if not qsparse:
         return []
     threshold = settings.memory_search_threshold
-    scored: list[tuple[float, dict]] = []
+    uid = current_user_id.get()
     with get_connection() as conn:
-        vis, vp = _visible()
-        if category:
-            rows = conn.execute(
-                f"SELECT * FROM memories WHERE category = ? AND {vis}", (category, *vp)
-            ).fetchall()
-        else:
-            rows = conn.execute(f"SELECT * FROM memories WHERE {vis}", vp).fetchall()
-        for row in rows:
-            vec = _backfill_embedding(conn, row)
-            score = cosine(qvec, vec)
+        scored: list[tuple[float, int]] = []
+        for rid, rcat, ruid, rsrc, sparse in _load_index(conn):
+            if category and rcat != category:
+                continue
+            if uid != 0 and not (ruid == uid or (ruid == 0 and (rsrc or "").startswith("corpus:"))):
+                continue
+            score = _score(qsparse, sparse)
             if score >= threshold:
-                d = _row_to_dict(row)
-                d["score"] = round(score, 3)
-                scored.append((score, d))
-        conn.commit()  # persist any backfilled embeddings
-    scored.sort(key=lambda t: t[0], reverse=True)
-    return [d for _, d in scored[:limit]]
+                scored.append((score, rid))
+        top = heapq.nlargest(limit, scored)
+        out = []
+        for score, rid in top:
+            row = conn.execute("SELECT * FROM memories WHERE id = ?", (rid,)).fetchone()
+            if row is None:
+                continue
+            d = _row_to_dict(row)
+            d["score"] = round(score, 3)
+            out.append(d)
+        return out
 
 
 def get_memory(memory_id: int) -> dict | None:
@@ -274,7 +354,7 @@ def update_memory(
             conn.execute(
                 "UPDATE memories SET category = ?, content = ?, source = ?, embedding = ?, "
                 "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (new_category, new_content, new_source, json.dumps([round(v, 6) for v in vec]), memory_id),
+                (new_category, new_content, new_source, encode_embedding(vec), memory_id),
             )
         else:
             conn.execute(
@@ -284,6 +364,7 @@ def update_memory(
             )
         conn.commit()
         updated = conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+    _invalidate_index()
     return _row_to_dict(updated)
 
 
@@ -292,6 +373,7 @@ def delete_memory(memory_id: int) -> bool:
     with get_connection() as conn:
         cur = conn.execute("DELETE FROM memories WHERE id = ? AND user_id = ?", (memory_id, current_user_id.get()))
         conn.commit()
+        _invalidate_index()
         return cur.rowcount > 0
 
 

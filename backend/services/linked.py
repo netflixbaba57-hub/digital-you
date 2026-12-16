@@ -292,7 +292,7 @@ def list_providers() -> dict:
     return {"providers": [provider_status(p) for p in PROVIDERS],
             "selected": selected_provider(),
             "muse_note": ("You cannot log in to Muse inside this app. Muse has no login for other apps, "
-                          "and sharing tokens is not allowed. Tap Open Muse to use Muse. "
+                          "and sharing tokens is not allowed. Tap Open Muse (muse.ai) to use Muse. "
                           "Or add your own AI key here and chat will use it.")}
 
 

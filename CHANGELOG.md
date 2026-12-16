@@ -1,3 +1,7 @@
+## Corpus 100k + training prep (2026-12-16)
+- Corpus enhance to 100,000 unique practical Q&A (network/MikroTik/pfSense/server/CCTV/PBX/textile/hospital/construction/commercial/family/office/money/English), problem->cause->check->fix->prevention style, original 220 included. Generator `corpus/generate_100k.py` (seed 42), `corpus/corpus-100k.jsonl.gz`, bulk seed `corpus/seed_100k.py` direct-to-DB (~18s local), sparse-embedding cached search (~0.2s/query at 100k, warmed at startup).
+- Training prep: `corpus/train-100k.jsonl.gz` instruction dataset, `training/train_lora.py` (GPU required, honest README), Ollama `training/Modelfile` digital-you personality model (not weight training).
+
 ## v1.3.0 — Apps linking + AI providers (2026-12-15)
 - Apps screen: WhatsApp Business, Telegram Bot, Gmail, Messenger, Instagram har app ki Roman Urdu step-by-step guide, token/ID fields, Save + Test connection + Disconnect; WhatsApp test message bhejna. Credentials per-user backend par Fernet-encrypted, API me sirf masked (****1234) wapas. Snapchat note: personal chat API nahi hai.
 - Muse / AI Providers page: imaandari se likha hai Muse/Meta login ya tokens is app me nahi lag sakte (koi API nahi, terms/security) — muse.ai kholne ka button. Apni Anthropic Claude / OpenAI / Google Gemini API key dalo (masked, encrypted), test karo, chat provider select karo; provider fail ho to local Ollama fallback note ke sath. Token usage chat response me.
