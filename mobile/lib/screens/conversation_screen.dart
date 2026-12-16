@@ -1,12 +1,16 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/chat_message.dart';
 import '../services/api_service.dart';
+import '../services/notification_service.dart';
+import '../services/offline_service.dart';
 import '../services/voice_service.dart';
+import '../widgets/markdown_text.dart';
 import 'image_viewer_screen.dart';
 
 /// Conversation screen — Phase 2 text chat + Phase 3 voice.
@@ -29,6 +33,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
   final ApiService _api = ApiService();
   final VoiceService _voice = VoiceService();
   final TextEditingController _controller = TextEditingController();
+  final ScrollController _scroll = ScrollController();
   final List<ChatMessage> _messages = <ChatMessage>[];
   bool _sending = false;
   bool _recording = false;
@@ -41,11 +46,18 @@ class _ConversationScreenState extends State<ConversationScreen> {
   bool _uploading = false;
   bool _voiceReply = true; // spoken answer for voice messages (default ON)
   String _voiceStage = ''; // Listening / Thinking / Speaking + seconds
+  bool _wakeEnabled = false;
 
   @override
   void initState() {
     super.initState();
     _loadHistory();
+    ApiService().listReminders().then(NotificationService.scheduleReminders);
+    SharedPreferences.getInstance().then((SharedPreferences prefs) {
+      if (mounted) {
+        setState(() => _wakeEnabled = prefs.getBool('wake_word_enabled') ?? false);
+      }
+    }).catchError((_) {});
     SharedPreferences.getInstance().then((SharedPreferences prefs) {
       if (mounted) setState(() => _voiceReply = prefs.getBool('voice_reply') ?? true);
     }).catchError((_) {});
@@ -81,9 +93,19 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     _controller.dispose();
     _voice.dispose();
     super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(_scroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      }
+    });
   }
 
   Future<void> _send([String? text]) async {
@@ -126,24 +148,102 @@ class _ConversationScreenState extends State<ConversationScreen> {
               imageBase64: run.imageBase64,
             )));
       } else {
-        final reply = await _api.sendChat(
+        // Streaming: placeholder bubble fills token by token (typing
+        // dots until first words arrive), Gemini-style.
+        final int placeholder = _messages.length;
+        setState(() => _messages.add(const ChatMessage(text: '', isUser: false)));
+        _scrollToBottom();
+        final reply = await _api.sendChatStream(
           message,
           conversationId: widget.conversationId,
           attachmentIds: attIds,
+          onPartial: (String partial) {
+            if (!mounted || placeholder >= _messages.length) return;
+            setState(() => _messages[placeholder] =
+                ChatMessage(text: partial, isUser: false));
+            _scrollToBottom();
+          },
         );
         if (!mounted) return;
-        setState(() => _messages.add(ChatMessage(
+        final Object? totalMs = reply.timingsMs['total'];
+        setState(() => _messages[placeholder] = ChatMessage(
               text: reply.reply,
               isUser: false,
-              meta: reply.remembered.isEmpty ? reply.label : '${reply.label} • Remembered: ${reply.remembered.join('; ')}',
+              meta: '${reply.label}${totalMs == null ? '' : ' • ${(totalMs as num) / 1000}s'}'
+                  '${reply.remembered.isEmpty ? '' : ' • Remembered: ${reply.remembered.join('; ')}'}',
               imageBase64: reply.imageBase64,
-            )));
+            ));
+        _scrollToBottom();
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _messages.add(ChatMessage(text: 'Could not reach the backend: $e', isUser: false)));
+      final String? offline = await OfflineService.answer(message);
+      if (!mounted) return;
+      setState(() => _messages.add(ChatMessage(
+          text: offline ?? 'Could not reach the backend: $e\n\n'
+              'Tip: download the offline pack in Settings for offline answers.',
+          isUser: false,
+          meta: offline == null ? null : 'Offline pack')));
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _photoQuestion() async {
+    final ImageSource? source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (BuildContext ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+          ListTile(
+            leading: const Icon(Icons.photo_camera_outlined),
+            title: const Text('Take a photo'),
+            onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo_library_outlined),
+            title: const Text('Choose from gallery'),
+            onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
+          ),
+        ]),
+      ),
+    );
+    if (source == null) return;
+    final XFile? photo = await ImagePicker().pickImage(source: source);
+    if (photo == null || !mounted) return;
+    final String question = _controller.text.trim().isEmpty
+        ? 'What is in this photo? Read any text in it.'
+        : _controller.text.trim();
+    _controller.clear();
+    setState(() {
+      _messages.add(ChatMessage(text: question, isUser: true));
+      _sending = true;
+    });
+    try {
+      final Map<String, dynamic> res = await _api.askPhoto(photo.path, question);
+      if (!mounted) return;
+      setState(() => _messages.add(ChatMessage(
+          text: res['reply'] as String? ?? '', isUser: false,
+          meta: 'Photo • ${res['source'] ?? ''}')));
+    } catch (e) {
+      if (mounted) {
+        setState(() => _messages.add(
+            ChatMessage(text: 'Photo question failed: $e', isUser: false)));
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _wakePressed() async {
+    // Foreground wake word: short listen, check phrase, then normal mic.
+    setState(() => _voiceStage = 'Say: Hey Digital You');
+    final bool detected = await _voice.listenForWakeWord();
+    if (!mounted) return;
+    if (detected) {
+      setState(() => _voiceStage = 'Wake word heard. Tap mic and speak.');
+      await _onMicPressed();
+    } else {
+      setState(() => _voiceStage = 'Wake word not heard. Try again.');
     }
   }
 
@@ -257,7 +357,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
     setState(() => _speakingIndex = index);
     try {
-      await _voice.speak(_messages[index].text);
+      await _voice.speak(_messages[index].text.replaceAll(RegExp(r'[#*`>|]'), ' '));
     } on VoiceUnavailableException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -285,7 +385,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
           shaderCallback: (Rect bounds) => const LinearGradient(
             colors: <Color>[Color(0xFF4285F4), Color(0xFF9B72CB), Color(0xFFD96570)],
           ).createShader(bounds),
-          child: const Text('Hello, Yasir',
+          child: Text('Hello, ${ApiService.greetingName}',
               style: TextStyle(
                   fontSize: 40, fontWeight: FontWeight.w500, color: Colors.white)),
         ),
@@ -341,6 +441,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
             child: _messages.isEmpty
                 ? _greeting()
                 : ListView.builder(
+                    controller: _scroll,
                     padding: const EdgeInsets.all(12),
                     itemCount: _messages.length,
                     itemBuilder: (BuildContext context, int i) {
@@ -369,7 +470,13 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
-                                    Flexible(child: Text(m.text, style: const TextStyle(fontSize: 16, height: 1.45))),
+                                    Flexible(
+                                      child: m.isUser
+                                          ? Text(m.text, style: const TextStyle(fontSize: 16, height: 1.45))
+                                          : m.text.isEmpty
+                                              ? const _TypingDots()
+                                              : MarkdownText(m.text),
+                                    ),
                                     if (!m.isUser) ...<Widget>[
                                       const SizedBox(width: 4),
                                       InkWell(
@@ -546,6 +653,17 @@ class _ConversationScreenState extends State<ConversationScreen> {
                   tooltip: 'Attach a file (image/pdf/doc/xls/txt/zip...)',
                 ),
                 IconButton(
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  onPressed: _sending ? null : _photoQuestion,
+                  tooltip: 'Ask about a photo',
+                ),
+                if (_wakeEnabled)
+                  IconButton(
+                    icon: const Icon(Icons.hearing_outlined),
+                    onPressed: _sending ? null : _wakePressed,
+                    tooltip: 'Wake word: Hey Digital You',
+                  ),
+                IconButton(
                   icon: Icon(_recording ? Icons.mic : Icons.mic_none, color: _recording ? Colors.red : null),
                   onPressed: (_sending && !_voice.isSpeaking && _speakingIndex < 0) ? null : _onMicPressed,
                   tooltip: 'Tap to talk',
@@ -568,6 +686,57 @@ class _ConversationScreenState extends State<ConversationScreen> {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Three animated dots shown while waiting for the first token.
+class _TypingDots extends StatefulWidget {
+  const _TypingDots();
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 900))
+    ..repeat();
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (BuildContext context, Widget? child) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (int i = 0; i < 3; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
+              child: Opacity(
+                opacity: 0.25 +
+                    0.75 *
+                        ((_c.value * 3 - i).clamp(0.0, 1.0) -
+                                (_c.value * 3 - i - 1).clamp(0.0, 1.0))
+                            .abs(),
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primary,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

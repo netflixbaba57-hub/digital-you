@@ -293,13 +293,30 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
   }
 
   Widget _ollamaCard() {
+    // Ollama is only for the owner, Yasir. Normal users add their
+    // own Gemini / Claude / OpenAI key below (server also enforces).
+    final bool isOwner =
+        (ApiService.authUsername ?? '').toLowerCase() == 'yasir';
+    if (!isOwner) {
+      return const Card(
+        child: ListTile(
+          leading: Icon(Icons.lock_outline),
+          title: Text('Ollama — owner only'),
+          subtitle: Text(
+              'The server model is only for Yasir. Corpus, dictionary '
+              'and internet research work for you. For AI answers, '
+              'add your own free Gemini key below.'),
+          trailing: Chip(label: Text('Locked')),
+        ),
+      );
+    }
     final bool active = _selected == 'ollama';
     return Card(
       child: ListTile(
         leading: _radio('ollama'),
         title: const Text('Ollama on your server (free)'),
         subtitle: Text(active
-            ? '✅ In use. Chat runs on your own server. No cost.'
+            ? 'In use. Chat runs on your own server. No cost.'
             : 'Runs on your own server. No key. No cost.'),
         trailing: active ? const Chip(label: Text('In use')) : null,
         onTap: _busy != null ? null : () => _select('ollama'),

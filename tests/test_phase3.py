@@ -57,7 +57,7 @@ def test_voice_status_shape():
         "ffmpeg_available", "wake_word_supported",
     ):
         assert key in body, f"missing key {key}"
-    assert body["wake_word_supported"] is False
+    assert body["wake_word_supported"] is True
     assert isinstance(body["stt_available"], bool)
     assert isinstance(body["tts_available"], bool)
 
@@ -79,12 +79,12 @@ def test_voice_status_in_api_status():
     assert body["version"] == "1.1.0"
     assert body["voice_stt_available"] is False
     assert body["voice_tts_available"] is False
-    assert body["voice_wake_word_supported"] is False
+    assert body["voice_wake_word_supported"] is True
 
 
 def test_voice_status_unit():
     status = voice.voice_status()
-    assert status["wake_word_supported"] is False
+    assert status["wake_word_supported"] is True
     assert "openWakeWord" in status["wake_word_note"]
     assert status["stt_available"] == voice.FASTER_WHISPER_AVAILABLE
     assert status["tts_available"] == voice.tts_available()

@@ -136,6 +136,9 @@ async def lifespan(_app: FastAPI):
     # Warm Whisper + Piper so first mic tap is fast.
     from services.voice import preload_voice_models
     threading.Thread(target=preload_voice_models, daemon=True).start()
+    # Warm the Ollama model into RAM so first chat has fast first token.
+    from services.ollama_client import default_client
+    threading.Thread(target=default_client.warm_up, daemon=True).start()
     yield
 
 

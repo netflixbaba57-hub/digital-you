@@ -87,7 +87,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Request, APIRouter, File, Form, HTTPException, Query, Response, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from connectors import get_connector, list_connectors, list_statuses
@@ -104,7 +104,8 @@ from services.backup import (
     erase_all_data,
     import_backup,
 )
-from services.brain import answer
+from services.answer_format import format_answer, strip_markdown
+from services.brain import answer, answer_stream
 from services.memory_service import (
     VALID_CATEGORIES,
     add_memory,
@@ -197,6 +198,8 @@ class ChatResponse(BaseModel):
     usage: dict | None = None  # AI provider token usage, when returned
     remembered: list[str] = []  # facts auto-saved from this message
     conversation_id: int | None = None
+    timings_ms: dict = {}
+    cached: bool = False
 
 
 class MemoryRequest(BaseModel):
@@ -217,6 +220,7 @@ class VideoAskRequest(BaseModel):
 
 class SpeakRequest(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+    lang: str | None = None  # auto | en | ur
 
 
 class PersonalitySampleRequest(BaseModel):
@@ -301,6 +305,7 @@ class ImageRequest(BaseModel):
 
 class AuthRequest(BaseModel):
     username: str = Field(min_length=3, max_length=32)
+    invite_code: str = ""
     password: str = Field(min_length=6, max_length=128)
     display_name: str = ""
 
@@ -310,7 +315,7 @@ def auth_register(req: AuthRequest) -> dict:
     """Separate account per user; data is scoped to the login."""
     from services.auth_users import register
     try:
-        return register(req.username, req.password, req.display_name)
+        return register(req.username, req.password, req.display_name, req.invite_code)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -318,10 +323,50 @@ def auth_register(req: AuthRequest) -> dict:
 @router.post("/auth/login")
 def auth_login(req: AuthRequest) -> dict:
     from services.auth_users import login
-    result = login(req.username, req.password)
+    try:
+        result = login(req.username, req.password)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     if result is None:
-        raise HTTPException(status_code=401, detail="username ya password ghalat hai")
+        raise HTTPException(status_code=401, detail="Wrong username or password.")
     return result
+
+
+@router.get("/auth/registration")
+def auth_registration_info() -> dict:
+    from services.auth_users import registration_mode
+    return {"mode": registration_mode(),
+            "note": "First account is the owner. In invite mode, a valid "
+                    "invite code approves you now; otherwise the owner, "
+                    "Yasir, approves new accounts."}
+
+
+@router.get("/auth/pending")
+def auth_pending() -> dict:
+    from services.auth_users import is_admin, pending_users
+    if not is_admin(current_user_id.get()):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    return {"pending": pending_users()}
+
+
+@router.post("/auth/approve/{user_id}")
+def auth_approve(user_id: int) -> dict:
+    from services.auth_users import is_admin, set_user_status
+    if not is_admin(current_user_id.get()):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    if not set_user_status(user_id, "approved"):
+        raise HTTPException(status_code=404, detail="User not found.")
+    return {"approved": user_id}
+
+
+@router.post("/auth/reject/{user_id}")
+def auth_reject(user_id: int) -> dict:
+    from services.auth_users import is_admin, set_user_status
+    if not is_admin(current_user_id.get()):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    if not set_user_status(user_id, "rejected"):
+        raise HTTPException(status_code=404, detail="User not found.")
+    return {"rejected": user_id}
 
 
 @router.get("/auth/me")
@@ -390,17 +435,79 @@ def remove_attachment(att_id: str) -> dict:
     return {"deleted": att_id}
 
 
+# Repeated-question cache, per user (never shared across users).
+# Only plain questions are cached; attachments/remember/research and
+# anything with side effects always run fresh.
+import time as _time_mod
+_chat_cache: dict[tuple, tuple[float, dict]] = {}
+_CHAT_CACHE_TTL = 600.0
+
+
+def _cache_key(req: ChatRequest, cid: int) -> tuple | None:
+    if req.attachment_ids:
+        return None
+    low = " ".join(req.message.lower().split())
+    if any(k in low for k in ("remember", "research", "diagram", "image banao",
+                              "clear chat", "learning o", "test telegram")):
+        return None
+    if low.strip(" .!?") in ("salam", "hello", "hi", "assalam o alaikum",
+                             "time", "what time is it", "status"):
+        return None
+    try:
+        if linked_svc.selected_provider() != "ollama":
+            return None  # provider answers/keys can change; never cache
+    except Exception:
+        pass
+    return (current_user_id.get(), cid, low)
+
+
+def _cache_get(key):
+    if key is None:
+        return None
+    hit = _chat_cache.get(key)
+    if hit and _time_mod.time() - hit[0] < _CHAT_CACHE_TTL:
+        return dict(hit[1])
+    _chat_cache.pop(key, None)
+    return None
+
+
+def _cache_put(key, result: dict) -> None:
+    if key is None or result.get("remembered") or result.get("image_base64"):
+        return
+    if len(_chat_cache) > 200:
+        _chat_cache.clear()
+    _chat_cache[key] = (_time_mod.time(), dict(result))
+
+
+def _require(permission: str) -> None:
+    from services.auth_users import can
+    if not can(current_user_id.get(), permission):
+        raise HTTPException(
+            status_code=403,
+            detail="Your account role does not allow this. Ask the owner, Yasir.")
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
+    _t0 = _time_mod.time()
     cid = conv_svc.resolve_thread(req.conversation_id)
     routed = chat_router.route(req.message, status_fn=status)
     if routed:
         if routed.pop("clear_chat", False):
             conv_svc.clear_history(cid)
             return ChatResponse(**routed, conversation_id=cid)
+        routed["reply"] = format_answer(routed["reply"], kind=routed.get("intent"))
         conv_svc.save_turn("user", req.message, cid)
         conv_svc.save_turn("assistant", routed["reply"], cid)
-        return ChatResponse(**routed, conversation_id=cid)
+        return ChatResponse(**routed, conversation_id=cid,
+                            timings_ms={"total": int((_time_mod.time() - _t0) * 1000)})
+    cache_key = _cache_key(req, cid)
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        conv_svc.save_turn("user", req.message, cid)
+        conv_svc.save_turn("assistant", cached["reply"], cid)
+        return ChatResponse(**{**cached, "conversation_id": cid, "cached": True,
+                               "timings_ms": {"total": int((_time_mod.time() - _t0) * 1000)}})
     remembered = conv_svc.auto_remember(req.message)
     # Persistent history: stored turns win; client history is fallback.
     history = ([{"role": t.role, "content": t.content} for t in req.history]
@@ -418,9 +525,13 @@ def chat(req: ChatRequest) -> ChatResponse:
                        f"(answer using this):\n{ctx}")
     prov = linked_svc.provider_chat(message, history=history)
     if prov and not prov.get("error"):
+        prov["reply"] = format_answer(prov["reply"])
         conv_svc.save_turn("user", req.message, cid)
         conv_svc.save_turn("assistant", prov["reply"], cid)
-        return ChatResponse(**{**prov, "remembered": remembered, "conversation_id": cid})
+        out = {**prov, "remembered": remembered, "conversation_id": cid,
+               "timings_ms": {"total": int((_time_mod.time() - _t0) * 1000)}}
+        _cache_put(cache_key, out)
+        return ChatResponse(**out)
     result = answer(message, history=history)
     if result.get("source") == "fallback" and result.get("intent") in ("unknown", "general_chat"):
         brain_svc.log_gap(req.message)
@@ -431,7 +542,103 @@ def chat(req: ChatRequest) -> ChatResponse:
     if prov and prov.get("error"):
         result["reply"] = (f"Note: your AI key did not work ({prov['error']}). "
                            f"This reply is from local Ollama.\n\n" + result["reply"])
+    result["timings_ms"] = {"total": int((_time_mod.time() - _t0) * 1000)}
+    _cache_put(cache_key, result)
     return ChatResponse(**result)
+
+
+@router.post("/chat/stream")
+def chat_stream(req: ChatRequest) -> StreamingResponse:
+    """SSE streaming chat: data: {"type":"token","text":...} events,
+    then {"type":"done", ...ChatResponse fields}. First words arrive
+    fast (corpus/router instantly, Ollama token by token)."""
+    import json as _json
+    uid = current_user_id.get()
+    cid = conv_svc.resolve_thread(req.conversation_id)
+    _t0 = _time_mod.time()
+
+    def events():
+        from services.auth_users import current_user_id as _uid_ctx
+        _uid_ctx.set(uid)
+        def send(obj):
+            return f"data: {_json.dumps(obj, ensure_ascii=False)}\n\n"
+        routed = chat_router.route(req.message, status_fn=status)
+        if routed:
+            routed.pop("clear_chat", False)
+            routed["reply"] = format_answer(routed["reply"], kind=routed.get("intent"))
+            for chunk in _sse_chunks(routed["reply"]):
+                yield send({"type": "token", "text": chunk})
+            conv_svc.save_turn("user", req.message, cid)
+            conv_svc.save_turn("assistant", routed["reply"], cid)
+            yield send({"type": "done", **routed, "conversation_id": cid,
+                        "timings_ms": {"total": int((_time_mod.time() - _t0) * 1000)}})
+            return
+        cache_key = _cache_key(req, cid)
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            for chunk in _sse_chunks(cached["reply"]):
+                yield send({"type": "token", "text": chunk})
+            conv_svc.save_turn("user", req.message, cid)
+            conv_svc.save_turn("assistant", cached["reply"], cid)
+            yield send({"type": "done", **cached, "conversation_id": cid,
+                        "cached": True,
+                        "timings_ms": {"total": int((_time_mod.time() - _t0) * 1000)}})
+            return
+        remembered = conv_svc.auto_remember(req.message)
+        history = conv_svc.recent_history(limit=20, conversation_id=cid) or None
+        summary = conv_svc.get_summary(cid)
+        if summary:
+            history = [{"role": "user", "content": f"[Conversation summary] {summary}"}] + (history or [])
+        message = req.message
+        if req.attachment_ids:
+            ctx = attachments_svc.attachment_context(
+                settings.storage_dir, uid, req.attachment_ids)
+            if ctx:
+                message = f"{req.message}\n\nAttached file content (answer using this):\n{ctx}"
+        prov = linked_svc.provider_chat(message, history=history)
+        if prov and not prov.get("error"):
+            prov["reply"] = format_answer(prov["reply"])
+            for chunk in _sse_chunks(prov["reply"]):
+                yield send({"type": "token", "text": chunk})
+            conv_svc.save_turn("user", req.message, cid)
+            conv_svc.save_turn("assistant", prov["reply"], cid)
+            out = {**prov, "remembered": remembered, "conversation_id": cid,
+                   "timings_ms": {"total": int((_time_mod.time() - _t0) * 1000)}}
+            _cache_put(cache_key, out)
+            yield send({"type": "done", **out})
+            return
+        result = None
+        first_ms = None
+        for kind, payload in answer_stream(message, history=history):
+            if kind == "token":
+                if first_ms is None:
+                    first_ms = int((_time_mod.time() - _t0) * 1000)
+                yield send({"type": "token", "text": payload})
+            else:
+                result = payload
+        result = result or {"reply": "", "source": "fallback", "model": "",
+                            "intent": "general_chat", "confidence": 0.0}
+        if prov and prov.get("error"):
+            result["reply"] = (f"Note: your AI key did not work ({prov['error']}). "
+                               f"This reply is from local Ollama.\n\n" + result["reply"])
+        result["remembered"] = remembered
+        result["conversation_id"] = cid
+        result["timings_ms"] = {"first_token": first_ms or 0,
+                                "total": int((_time_mod.time() - _t0) * 1000)}
+        conv_svc.save_turn("user", req.message, cid)
+        conv_svc.save_turn("assistant", result["reply"], cid)
+        _cache_put(cache_key, result)
+        yield send({"type": "done", **result})
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store",
+                                      "X-Accel-Buffering": "no"})
+
+
+def _sse_chunks(text: str):
+    parts = [p for p in text.split("\n\n") if p.strip()] or [text]
+    for i, part in enumerate(parts):
+        yield part if i == 0 else "\n\n" + part
 
 
 class FeedbackRequest(BaseModel):
@@ -467,6 +674,7 @@ class ResearchRequest(BaseModel):
 
 @router.post("/research")
 def do_research(req: ResearchRequest) -> dict:
+    _require("research")
     result = research_svc.research(req.topic, depth=req.depth)
     remembered = research_svc.remember_research(req.topic, result["sources"])
     saved = research_svc.save_paper(req.topic, result["paper_markdown"])
@@ -704,11 +912,22 @@ def transcribe_audio(
             tmp_path.with_suffix(".norm.wav").unlink(missing_ok=True)
 
 
+@router.post("/voice/wake-check")
+def voice_wake_check(audio: UploadFile = File(...)) -> dict:
+    """Foreground wake word: short clip -> transcript + detected.
+    True always-on needs a custom openWakeWord model (not bundled)."""
+    from services.voice import is_wake_phrase
+    result = transcribe_audio(audio=audio)
+    transcript = (result.get("text") or "").strip()
+    return {"transcript": transcript, "detected": is_wake_phrase(transcript),
+            "phrase": "Hey Digital You"}
+
+
 @router.post("/voice/speak")
 def speak(req: SpeakRequest) -> Response:
     """Synthesise text to WAV with local Piper. 503 with a clear message
     when Piper or the voice model is not installed."""
-    wav_bytes, reason = speak_text(req.text)
+    wav_bytes, reason = speak_text(req.text, lang=req.lang)
     if wav_bytes is None:
         raise HTTPException(status_code=503, detail=reason or "speech synthesis unavailable")
     return Response(
@@ -766,13 +985,14 @@ def voice_chat(audio: UploadFile = File(...), language: str | None = None,
             ans = answer(transcript, voice=True, history=conv_svc.recent_history(10, conversation_id=cid) or None)
             reply, source, extra = ans["reply"], ans["source"], {
                 "memory_used": ans.get("memory_used"), "memory_ids": ans.get("memory_ids")}
+    reply = format_answer(reply)
     conv_svc.save_turn("user", transcript, cid)
     conv_svc.save_turn("assistant", reply, cid)
     t_answer = _time.time()
     audio_b64 = None
     tts_error = None
     if speak:
-        wav, reason = speak_text(reply)
+        wav, reason = speak_text(strip_markdown(reply))
         if wav:
             audio_b64 = _b64.b64encode(wav).decode()
         else:
@@ -932,6 +1152,7 @@ class WhatsAppTestSendRequest(BaseModel):
 
 @router.post("/integrations/{platform}")
 def save_integration(platform: str, req: IntegrationSaveRequest) -> dict:
+    _require("integrations")
     try:
         result = linked_svc.save_app(platform, req.fields)
     except ValueError as exc:
@@ -975,6 +1196,7 @@ def get_ai_providers() -> dict:
 
 @router.post("/ai-providers/select")
 def select_ai_provider(req: AiProviderSelectRequest) -> dict:
+    _require("ai_keys")
     try:
         return {"selected": linked_svc.select_provider(req.provider)}
     except ValueError as exc:
@@ -983,6 +1205,7 @@ def select_ai_provider(req: AiProviderSelectRequest) -> dict:
 
 @router.post("/ai-providers/{provider}")
 def save_ai_provider(provider: str, req: AiProviderSaveRequest) -> dict:
+    _require("ai_keys")
     try:
         return linked_svc.save_provider(provider, req.api_key, req.model)
     except ValueError as exc:
@@ -1324,6 +1547,169 @@ def get_notifications(limit: int = 50) -> dict:
     return {"notifications": list_notifications(limit=max(1, min(limit, 200)))}
 
 
+@router.get("/reminders")
+def reminders_list(status: str | None = "pending") -> dict:
+    return {"reminders": list_reminders(status=status)}
+
+
+@router.post("/reminders/{reminder_id}/done")
+def reminder_done(reminder_id: int) -> dict:
+    from services.tasks import set_reminder_status
+    if not set_reminder_status(reminder_id, "done"):
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return {"done": reminder_id}
+
+
+@router.delete("/reminders/{reminder_id}")
+def reminder_delete(reminder_id: int) -> dict:
+    from services.tasks import delete_reminder
+    if not delete_reminder(reminder_id):
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return {"deleted": reminder_id}
+
+
+@router.get("/briefing")
+def briefing() -> dict:
+    from services.tasks import daily_briefing
+    return daily_briefing()
+
+
+@router.get("/app/version")
+def app_version() -> dict:
+    """Auto-update check: latest app version + download link."""
+    return {"latest_version": settings.app_latest_version,
+            "download_url": settings.app_download_url,
+            "notes": settings.app_update_notes}
+
+
+@router.get("/offline/pack")
+def offline_pack(limit: int = 2000) -> dict:
+    """Offline pack for the phone: corpus subset + dictionary seed,
+    cached on the phone so common questions answer with no internet."""
+    from services.memory_service import list_memories
+    rows = list_memories("educational", limit=max(1, min(limit, 5000)))
+    qa = []
+    for r in rows:
+        content = r["content"]
+        qpos = content.find("? ")
+        if 0 < qpos < 220:
+            qa.append({"q": content[:qpos + 1], "a": content[qpos + 2:]})
+        elif len(content) > 40:
+            qa.append({"q": content[:80], "a": content})
+    dictionary = []
+    try:
+        seed, _rev = dict_svc._seed()
+        dictionary = [{"word": w, "urdu": u} for w, u in list(seed.items())[:1000]]
+    except Exception:
+        pass
+    return {"qa": qa, "dictionary": dictionary, "count": len(qa)}
+
+
+class NetToolRequest(BaseModel):
+    host: str = ""
+    port: int = 0
+    cidr: str = ""
+
+
+@router.post("/nettools/ping")
+def net_ping(req: NetToolRequest) -> dict:
+    _require("nettools")
+    from services import nettools
+    try:
+        result = nettools.ping(req.host)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {**result, "reply": nettools.format_result("ping", result)}
+
+
+@router.post("/nettools/port")
+def net_port(req: NetToolRequest) -> dict:
+    _require("nettools")
+    from services import nettools
+    try:
+        result = nettools.port_check(req.host, req.port)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {**result, "reply": nettools.format_result("port", result)}
+
+
+@router.post("/nettools/subnet")
+def net_subnet(req: NetToolRequest) -> dict:
+    _require("nettools")
+    from services import nettools
+    try:
+        result = nettools.subnet_calc(req.cidr)
+    except Exception:
+        raise HTTPException(status_code=422,
+                            detail="Give a subnet like 192.168.1.0/24")
+    return {**result, "reply": nettools.format_result("subnet", result)}
+
+
+class DocGenRequest(BaseModel):
+    kind: str = "report"  # letter | invoice | quotation | report
+    title: str = ""
+    details: str = Field(min_length=1, max_length=8000)
+
+
+@router.post("/documents/generate", status_code=201)
+def documents_generate(req: DocGenRequest) -> dict:
+    _require("documents")
+    from services import docgen
+    doc = docgen.create_document(req.kind, req.title, req.details)
+    return {"id": doc["id"], "kind": doc["kind"], "title": doc["title"],
+            "markdown": doc["markdown"],
+            "pdf_url": f"/api/documents/generated/{doc['id']}.pdf",
+            "md_url": f"/api/documents/generated/{doc['id']}.md"}
+
+
+@router.get("/documents/generated/{doc_id}.{fmt}")
+def documents_generated_file(doc_id: int, fmt: str):
+    from services import docgen
+    if fmt not in ("pdf", "md"):
+        raise HTTPException(status_code=404, detail="Not found.")
+    path = docgen.document_file(doc_id, fmt)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return Response(content=path.read_bytes(),
+                    media_type="application/pdf" if fmt == "pdf" else "text/markdown",
+                    headers={"Content-Disposition":
+                             f'attachment; filename="{path.name}"'})
+
+
+@router.post("/vision/ask")
+async def vision_ask(image: UploadFile = File(...),
+                     question: str = Form("What is in this photo?")) -> dict:
+    _require("vision")
+    from services import vision as vision_svc
+    data = await image.read()
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Photo is too large (max 15 MB).")
+    return vision_svc.ask_photo(data, question,
+                                mime=image.content_type or "image/jpeg")
+
+
+@router.get("/auth/users")
+def auth_users_list() -> dict:
+    from services.auth_users import is_admin, list_users
+    if not is_admin(current_user_id.get()):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    return {"users": list_users()}
+
+
+class RoleRequest(BaseModel):
+    role: str = "family"  # owner | family | limited
+
+
+@router.post("/auth/users/{user_id}/role")
+def auth_set_role(user_id: int, req: RoleRequest) -> dict:
+    from services.auth_users import is_admin, set_role
+    if not is_admin(current_user_id.get()):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    if not set_role(user_id, req.role):
+        raise HTTPException(status_code=422, detail="Role must be owner, family or limited.")
+    return {"user_id": user_id, "role": req.role}
+
+
 @router.post("/documents/upload", status_code=201)
 def upload_document(
     document: UploadFile = File(...), title: str | None = Form(None)
@@ -1529,3 +1915,107 @@ def erase_data(req: EraseRequest) -> dict:
         return erase_all_data(req.confirm)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- Business / life / backup endpoints ---------------------------------------
+from fastapi.responses import Response as _Response
+
+
+@router.get("/expenses/report")
+def expenses_report(period: str = "month") -> dict:
+    from services.business import expense_report
+    return expense_report(period)
+
+
+@router.get("/customers")
+def customers_list() -> dict:
+    from services.business import list_customers
+    return {"customers": list_customers()}
+
+
+@router.get("/stock")
+def stock_list(low: bool = False) -> dict:
+    from services.business import list_stock
+    return {"stock": list_stock(low_only=low), "low": list_stock(low_only=True)}
+
+
+@router.get("/appointments")
+def appointments_list() -> dict:
+    from services.business import list_appointments
+    return {"appointments": list_appointments()}
+
+
+@router.get("/meetings")
+def meetings_list() -> dict:
+    from services.business import list_meetings
+    return {"meetings": list_meetings()}
+
+
+@router.post("/meetings")
+def meetings_create(payload: dict) -> dict:
+    from services.business import save_meeting
+    return save_meeting(str(payload.get("title") or "Meeting"),
+                        str(payload.get("transcript") or ""))
+
+
+@router.get("/health-record")
+def health_record() -> dict:
+    from services.life import health_summary
+    return {"markdown": health_summary()}
+
+
+@router.get("/usage")
+def usage() -> dict:
+    from services.life import usage_report
+    return usage_report()
+
+
+@router.get("/backup")
+def backup_download() -> _Response:
+    from services.life import backup_zip
+    return _Response(content=backup_zip(), media_type="application/zip",
+                     headers={"Content-Disposition":
+                              "attachment; filename=digital-you-backup.zip"})
+
+
+@router.post("/backup/restore")
+async def backup_restore(file: UploadFile = File(...)) -> dict:
+    from services.life import restore_zip
+    raw = await file.read()
+    try:
+        counts = restore_zip(raw)
+    except Exception:
+        raise HTTPException(status_code=400,
+                            detail="That file is not a Digital You backup zip.")
+    return {"restored": counts}
+
+
+# --- Super admin (yasir only): training from all users ------------------------
+@router.get("/admin/training")
+def admin_training(q: str = "", kind: str = "") -> dict:
+    from services.admin_training import list_training
+    try:
+        return {"items": list_training(query=q, kind=kind)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
+@router.post("/admin/training/{table}/{item_id}/approve")
+def admin_training_approve(table: str, item_id: int) -> dict:
+    from services.admin_training import require_super_admin
+    try:
+        require_super_admin()
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    return {"approved": True, "table": table, "id": item_id,
+            "note": "Kept as training."}
+
+
+@router.delete("/admin/training/{table}/{item_id}")
+def admin_training_delete(table: str, item_id: int) -> dict:
+    from services.admin_training import delete_training
+    try:
+        deleted = delete_training(table, item_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    return {"deleted": deleted, "table": table, "id": item_id}

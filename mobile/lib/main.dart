@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/brain_screen.dart';
+import 'screens/admin_screen.dart';
+import 'screens/call_screen.dart';
+import 'screens/vault_screen.dart';
 import 'screens/conversation_screen.dart';
 import 'screens/dictionary_screen.dart';
 import 'screens/ai_providers_screen.dart';
@@ -32,6 +35,26 @@ class DigitalYouApp extends StatefulWidget {
   State<DigitalYouApp> createState() => _DigitalYouAppState();
 }
 
+/// Appearance (suggestion 32): theme mode + font size, saved on phone.
+final ValueNotifier<({ThemeMode mode, double fontScale})> appearance =
+    ValueNotifier<({ThemeMode mode, double fontScale})>(
+        (mode: ThemeMode.system, fontScale: 1.0));
+
+Future<void> loadAppearance() async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String mode = prefs.getString('theme_mode') ?? 'system';
+    appearance.value = (
+      mode: mode == 'dark'
+          ? ThemeMode.dark
+          : mode == 'light'
+              ? ThemeMode.light
+              : ThemeMode.system,
+      fontScale: prefs.getDouble('font_scale') ?? 1.0,
+    );
+  } catch (_) {}
+}
+
 class _DigitalYouAppState extends State<DigitalYouApp> {
   bool _checking = true;
   bool _locked = false;
@@ -42,6 +65,7 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
   void initState() {
     super.initState();
     _checkLock();
+    loadAppearance();
   }
 
   Future<void> _checkLock() async {
@@ -80,7 +104,16 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return ValueListenableBuilder<({ThemeMode mode, double fontScale})>(
+      valueListenable: appearance,
+      builder: (BuildContext context,
+          ({ThemeMode mode, double fontScale}) look, Widget? _) {
+        return MaterialApp(
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(look.fontScale)),
+            child: child ?? const SizedBox.shrink(),
+          ),
       title: 'Digital You',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -99,7 +132,7 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
         appBarTheme: const AppBarTheme(
             backgroundColor: Color(0xFF131314), elevation: 0, centerTitle: false),
       ),
-      themeMode: ThemeMode.system,
+      themeMode: look.mode,
       home: _checking
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : _locked
@@ -107,6 +140,8 @@ class _DigitalYouAppState extends State<DigitalYouApp> {
               : !_loggedIn
                   ? LoginScreen(onLoggedIn: () => setState(() => _loggedIn = true))
                   : MainShell(onLoggedOut: () => setState(() => _loggedIn = false)),
+        );
+      },
     );
   }
 }
@@ -282,7 +317,7 @@ class _MainShellState extends State<MainShell> {
               ListTile(
                 leading: const Icon(Icons.smart_toy_outlined),
                 title: const Text('Digital You'),
-                subtitle: Text(ApiService.authUsername ?? 'Owner: Yasir'),
+                subtitle: Text(ApiService.authUsername ?? ''),
               ),
               const Divider(),
               ListTile(
@@ -323,6 +358,11 @@ class _MainShellState extends State<MainShell> {
                 );
               }),
               const Divider(),
+              if ((ApiService.authUsername ?? '').toLowerCase() == 'yasir')
+                _item(Icons.admin_panel_settings_outlined,
+                    'Admin — training', const AdminScreen()),
+              _item(Icons.call_outlined, 'Call Digital You', const CallScreen()),
+              _item(Icons.lock_outline, 'Password vault', const VaultScreen()),
               _item(Icons.psychology_outlined, 'My Brain', const BrainScreen()),
               _item(Icons.bookmark_border, 'Memory', const MemoryScreen()),
               _item(Icons.article_outlined, 'Research', const ResearchScreen()),
@@ -346,6 +386,11 @@ class _MainShellState extends State<MainShell> {
             ],
           ),
         ),
+      ),
+      floatingActionButton: FloatingActionButton.small(
+        tooltip: 'Call Digital You',
+        onPressed: () => _open(const CallScreen()),
+        child: const Icon(Icons.mic),
       ),
       body: ConversationScreen(
         key: ValueKey<int?>(_conversationId),

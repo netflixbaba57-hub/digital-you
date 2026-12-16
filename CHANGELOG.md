@@ -1,3 +1,32 @@
+## v1.4.0 — suggestions 1-33 (except 12, 28, 30) + super admin + Ollama owner-only (2026-12-16)
+- 1 HTTPS ready: deploy/Caddyfile.example + docs/HTTPS.md, app accepts https servers, cleartext warning on public http. Live cert needs a domain.
+- 2 Registration lock: REGISTRATION_MODE open|invite|closed (invite default when auth on), invite code or owner approval, pending accounts UI.
+- 3 Wake word: foreground "Hey Digital You" keyword check + settings toggle (always-on needs custom openWakeWord model, honest note).
+- 4 Reminders + daily briefing: chat reminders, phone notifications, briefing with weather (Open-Meteo), prayer times (Aladhan), news RSS, city setting.
+- 5 Urdu voice: Piper ur_PK voices via scripts/download_urdu_voice.py, auto language detect, Roman Urdu normalize fallback.
+- 6 Offline mode: corpus/dictionary pack cached on phone, offline answers labelled.
+- 7 Photo question: camera/gallery, vision via own OpenAI/Gemini key, else OCR + image info, never pretends.
+- 8 Document maker: letter/invoice/quotation/report from chat, PDF + markdown saved.
+- 9 Network tools: ping/port/subnet single host only, metadata host blocked, role-guarded.
+- 10 Family roles: owner/family/limited/kids permissions enforced server-side.
+- 11 Auto update check against backend version + download link (no silent install).
+- 13 Call mode: continuous voice loop screen. 14 Floating mic button in app + Android overlay permission guide (true system overlay not in build).
+- 15 WhatsApp/email drafts only, never auto-send. 16 Expense tracker + report. 17 Prayer/weather/news briefing.
+- 18 Password vault: AES-256 local on phone, fingerprint + master password, per-user, never sent to backend.
+- 19 Meeting notes summary/action items. 20 Email draft. 21 Calendar appointments + reminders.
+- 22 Customers/udhar/orders. 23 Stock + low-stock alert. 24 Kids mode safe study role.
+- 25 Health record. 26 Travel planner. 27 Quran search (AlQuran Cloud, reference shown), Hadith via sunnah.com link, never quoted from memory.
+- 29 CV builder + interview prep. 31 Backup/restore zip (own data). 32 Theme/font settings. 33 Usage report.
+- Greeting fix: Hello <current user> (Yasir/Ahad each correct), avatar/profile/brain name from logged-in account, logout clears cached name.
+- Super admin: ONLY username yasir (OWNER_USERNAME), server-side; register/role can never create another. Admin screen shows all users' training (memory/brain/research/video/document/corpus) with search/filter/approve/delete; personal chat stays private.
+- Ollama access: only Yasir. Normal users get corpus/dictionary/internet + all tools; model generation needs their own Gemini/Claude/OpenAI key. Enforced in brain/stream/provider select; UI shows Ollama locked.
+
+## v1.3.3 — Fast chat + Gemini-style answers (2026-12-16)
+- Speed: corpus fast-path for all chat (not only voice), threshold tuned (score >=0.42, or >=0.32 with strong word overlap), no double memory search, per-user repeated-question cache (10 min, never across users, greetings/provider answers not cached), Ollama options tuned (num_predict 512, temperature 0.4, num_ctx 2048, keep_alive 30m), model warm preload at startup, reachability cached 5s.
+- Streaming: POST /api/chat/stream (SSE token events + done with timings first_token/total); app shows typing dots then words as they arrive, auto-scroll, falls back to plain chat on old servers.
+- Layout: every answer Gemini-style markdown — summary first, headings, paragraphs, bullet/numbered lists, comparison tables, code blocks with copy, tappable links, suggestion/next steps; short answers stay short. Built-in markdown renderer in app (no extra package). Dictionary/research/brain/corpus/provider answers formatted consistently; voice speaks plain text (markdown stripped).
+- App version 1.3.3+8.
+
 ## v1.3.2 — Chat-first + hamburger drawer + multiple chats (2026-12-16)
 - Chat box does everything: help, dictionary meaning, research paper + sources, image/diagram, remember/recall/search memory, My Brain learned, learning on/off, videos list/ask, linked apps status/test, AI provider status, server/tools status, attachments/reminders/documents, owner/name. English + Roman Urdu input, simple English replies. Voice chat uses the same router.
 - UI: bottom navigation removed. Chat is always the main screen, top hamburger drawer holds New chat, My chats, My Brain, Memory, Research, Dictionary, Learn a video, Link your apps, Choose your AI, Responder, Server tools, Settings and servers, Logout. Opening a section pushes a page; Back returns to chat.

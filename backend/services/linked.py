@@ -12,6 +12,8 @@ import json
 
 import httpx
 
+from services.answer_format import FORMAT_INSTRUCTIONS
+
 from database.db import get_connection, init_db
 from services.auth_users import current_user_id
 from services.security import decrypt_text, encrypt_text
@@ -305,6 +307,12 @@ def selected_provider() -> str:
 
 
 def select_provider(provider: str) -> str:
+    if provider == "ollama":
+        from services.brain import ollama_allowed
+        if not ollama_allowed():
+            raise ValueError(
+                "Ollama is only for the owner, Yasir. Add your own "
+                "Gemini, Claude or OpenAI API key instead.")
     if provider != "ollama" and provider not in PROVIDERS:
         raise ValueError(f"unknown provider {provider!r}")
     _ensure_tables()
@@ -348,13 +356,15 @@ def provider_chat(message: str, history: list[dict] | None = None) -> dict | Non
     if not row:
         return None
     key, model = decrypt_text(row[0]), row[1]
+    system = ("You are Digital You, owned by Yasir (loly). Simple words. "
+              + FORMAT_INSTRUCTIONS)
     turns = [{"role": t["role"], "content": str(t["content"])}
              for t in (history or []) if t.get("role") in ("user", "assistant")][-10:]
     try:
         if provider == "anthropic":
             r = httpx.post("https://api.anthropic.com/v1/messages", timeout=120,
                            headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
-                           json={"model": model, "max_tokens": 1024,
+                           json={"model": model, "max_tokens": 1024, "system": system,
                                  "messages": turns + [{"role": "user", "content": message}]})
             data = r.json()
             reply = "".join(b.get("text", "") for b in data.get("content", []))
@@ -363,7 +373,7 @@ def provider_chat(message: str, history: list[dict] | None = None) -> dict | Non
             r = httpx.post("https://api.openai.com/v1/chat/completions", timeout=120,
                            headers={"Authorization": f"Bearer {key}"},
                            json={"model": model,
-                                 "messages": turns + [{"role": "user", "content": message}]})
+                                 "messages": [{"role": "system", "content": system}] + turns + [{"role": "user", "content": message}]})
             data = r.json()
             reply = data["choices"][0]["message"]["content"]
             usage = data.get("usage", {})
@@ -372,7 +382,7 @@ def provider_chat(message: str, history: list[dict] | None = None) -> dict | Non
                          "parts": [{"text": t["content"]}]} for t in turns]
             contents.append({"role": "user", "parts": [{"text": message}]})
             r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                           params={"key": key}, timeout=120, json={"contents": contents})
+                           params={"key": key}, timeout=120, json={"contents": contents, "systemInstruction": {"parts": [{"text": system}]}})
             data = r.json()
             reply = data["candidates"][0]["content"]["parts"][0]["text"]
             usage = data.get("usageMetadata", {})

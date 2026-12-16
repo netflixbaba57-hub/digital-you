@@ -731,3 +731,116 @@ def list_notifications(limit: int = 50) -> list[dict]:
             })
     items.sort(key=lambda n: n["score"], reverse=True)
     return items[:limit]
+
+
+# --- Reminders from chat + daily briefing -----------------------------------
+
+def parse_reminder(message: str, now: datetime | None = None) -> dict | None:
+    """Parse 'remind me to call bhai tomorrow at 5pm / in 2 hours /
+    kal subah 9 baje' -> {text, remind_at}. None when not a reminder."""
+    msg = (message or "").strip()
+    low = msg.lower()
+    if not re.search(r"\b(remind me|reminder|yaad dila|yaad dilana)\b", low):
+        return None
+    now = now or datetime.now()
+    when = None
+    m = re.search(r"\bin\s+(\d+)\s*(minute|min|hour|ghante|ghanta)s?\b", low)
+    if m:
+        n = int(m.group(1))
+        when = now + (timedelta(minutes=n) if m.group(2).startswith(("min",))
+                      else timedelta(hours=n))
+    day_offset = 0
+    if re.search(r"\b(tomorrow|kal)\b", low):
+        day_offset = 1
+    elif re.search(r"\b(day after tomorrow|parson)\b", low):
+        day_offset = 2
+    time_m = re.search(
+        r"\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje)?\b", low)
+    if when is None and (day_offset or time_m):
+        hour, minute = 9, 0
+        if time_m and time_m.group(1):
+            hour = int(time_m.group(1))
+            minute = int(time_m.group(2) or 0)
+            ampm = time_m.group(3)
+            if ampm == "pm" and hour < 12:
+                hour += 12
+            if ampm == "am" and hour == 12:
+                hour = 0
+            if re.search(r"\b(evening|shaam|sham|raat|night)\b", low) and hour < 12:
+                hour += 12
+        when = (now + timedelta(days=day_offset)).replace(
+            hour=min(hour, 23), minute=minute, second=0, microsecond=0)
+        if when <= now and day_offset == 0:
+            when += timedelta(days=1)
+    if when is None:
+        when = now + timedelta(hours=1)
+    text = re.sub(r"^(please\s+)?(remind me( to)?|reminder( set karo)?|yaad dila(na| do)?)[: ]*",
+                  "", msg, flags=re.I)
+    text = re.sub(r"\b(tomorrow|kal|parson|today|aaj|in \d+ (minutes?|hours?|ghante)|"
+                  r"at \d{1,2}(:\d{2})?\s*(am|pm)?|\d{1,2}\s*baje|subah|shaam|sham|raat)\b",
+                  "", text, flags=re.I).strip(" .,-")
+    return {"text": text or msg, "remind_at": when.isoformat(timespec="seconds")}
+
+
+def set_reminder_status(reminder_id: int, status: str) -> bool:
+    if status not in ("pending", "done", "dismissed"):
+        return False
+    init_db()
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE scheduled_reminders SET status = ? WHERE id = ? AND user_id = ?",
+            (status, reminder_id, current_user_id.get()))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def delete_reminder(reminder_id: int) -> bool:
+    init_db()
+    with get_connection() as conn:
+        cur = conn.execute(
+            "DELETE FROM scheduled_reminders WHERE id = ? AND user_id = ?",
+            (reminder_id, current_user_id.get()))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def daily_briefing() -> dict:
+    """Morning briefing from local data only (no weather key needed):
+    date, today's/pending reminders, brain topics, memory counts."""
+    now = datetime.now()
+    pending = list_reminders(status="pending", limit=50)
+    today = [r for r in pending
+             if str(r.get("remind_at", ""))[:10] <= now.date().isoformat()]
+    topics: list[str] = []
+    try:
+        from services.brain_profile import profile
+        topics = profile().get("topics", [])[:6]
+    except Exception:
+        pass
+    lines = [f"## Daily briefing — {now.strftime('%A %d %B %Y')}", "",
+             f"**Summary:** {len(today)} reminder(s) due today or overdue, "
+             f"{len(pending)} pending in total.", ""]
+    if today:
+        lines.append("## Today")
+        lines += [f"- {r['text']} ({str(r['remind_at'])[11:16]})" for r in today[:10]]
+        lines.append("")
+    upcoming = [r for r in pending if r not in today][:5]
+    if upcoming:
+        lines.append("## Coming up")
+        lines += [f"- {r['text']} ({str(r['remind_at'])[:16].replace('T', ' ')})"
+                  for r in upcoming]
+        lines.append("")
+    if topics:
+        lines.append("## Your topics")
+        lines.append("- " + ", ".join(topics))
+        lines.append("")
+    try:
+        from services.briefing_ext import briefing_extra_markdown
+        lines += ["", briefing_extra_markdown(), ""]
+    except Exception:
+        pass
+    lines.append("**Suggestion:** Say 'remind me to ... tomorrow at 9am' "
+                 "and I will save it and notify you on this phone.")
+    return {"date": now.date().isoformat(), "pending": len(pending),
+            "due_today": len(today), "topics": topics,
+            "markdown": "\n".join(lines)}

@@ -20,7 +20,10 @@ HELP = """I can do everything from this chat box. Try:
 - linked apps status / test telegram
 - server status / tools status / which AI is selected?
 - my research papers / show paper 1
-- my attachments / my reminders / my documents
+- remind me to call bhai tomorrow at 5pm / my reminders / morning briefing
+- ping 192.168.1.1 / port check 192.168.1.1 80 / subnet 192.168.1.0/24
+- make invoice: Customer, item 1000; item2 500 / letter banao: ... / report banao: ...
+- my attachments / my documents
 - who is the owner? / what is my name?
 Type help any time to see this list."""
 
@@ -40,6 +43,234 @@ def route(message: str, status_fn=None):
     from services import conversation as conv_svc
     from services.memory_service import add_memory, list_categories, list_memories
     from services.image_gen import detect_image_request, generate_image
+
+    # Reminders + daily briefing
+    from services.tasks import daily_briefing, delete_reminder, parse_reminder, set_reminder_status
+    from services.tasks import list_reminders as _list_reminders
+    from services.tasks import schedule_reminder as _schedule
+    if re.search(r"\b(morning briefing|daily briefing|aaj ka briefing|briefing do)\b", low):
+        return _r(daily_briefing()["markdown"], "briefing")
+    parsed = parse_reminder(msg)
+    if parsed:
+        saved = _schedule(parsed["text"], parsed["remind_at"])
+        when = saved["remind_at"].replace("T", " ")[:16]
+        return _r(f"**Reminder saved:** {saved['text']}\n\n"
+                  f"- **When:** {when}\n- **Number:** #{saved['id']}\n\n"
+                  "This phone will notify you. Say: my reminders",
+                  "set_reminder")
+    m = re.match(r"(?:done|complete|ho gaya) reminder\s+#?(\d+)$", low)
+    if m:
+        ok = set_reminder_status(int(m.group(1)), "done")
+        return _r("Reminder done." if ok else "Reminder not found.", "reminder_done")
+    m = re.match(r"(?:delete|remove) reminder\s+#?(\d+)$", low)
+    if m:
+        ok = delete_reminder(int(m.group(1)))
+        return _r("Reminder deleted." if ok else "Reminder not found.", "reminder_delete")
+
+    # Network tools (single host/port only, no scanning)
+    from services.auth_users import can as _can, current_user_id as _uid
+    m = re.match(r"ping\s+([A-Za-z0-9._-]+)$", low)
+    if m:
+        if not _can(_uid.get(), "nettools"):
+            return _r("Your account role does not allow network tools. Ask the owner, Yasir.", "nettools")
+        from services import nettools
+        try:
+            result = nettools.ping(m.group(1))
+            return _r(nettools.format_result("ping", result), "nettools_ping")
+        except ValueError as e:
+            return _r(str(e), "nettools_ping")
+    m = re.match(r"(?:port check|check port|port)\s+([A-Za-z0-9._-]+)[: ]+(\d{1,5})$", low)
+    if m:
+        if not _can(_uid.get(), "nettools"):
+            return _r("Your account role does not allow network tools. Ask the owner, Yasir.", "nettools")
+        from services import nettools
+        try:
+            result = nettools.port_check(m.group(1), int(m.group(2)))
+            return _r(nettools.format_result("port", result), "nettools_port")
+        except ValueError as e:
+            return _r(str(e), "nettools_port")
+    m = re.match(r"(?:subnet|subnet calc|calculate subnet)\s+([0-9.]+/\d{1,2})$", low)
+    if m:
+        from services import nettools
+        try:
+            result = nettools.subnet_calc(m.group(1))
+            return _r(nettools.format_result("subnet", result), "nettools_subnet")
+        except Exception:
+            return _r("Give a subnet like: subnet 192.168.1.0/24", "nettools_subnet")
+    # Document maker
+    m = re.match(r"(?:make|create|banao|bana do)?\s*(invoice|quotation|letter|report)"
+                 r"(?:\s+banao|\s+bana do)?[: ]+(.+)", msg, re.I | re.S)
+    if m and re.search(r"\b(make|create|banao|bana do|invoice|quotation|letter|report)\b", low):
+        if not _can(_uid.get(), "documents"):
+            return _r("Your account role does not allow making documents. Ask the owner, Yasir.", "docgen")
+        from services import docgen
+        kind = m.group(1).lower()
+        details = m.group(2).strip()
+        title = details.split(",")[0].split(";")[0][:60] if kind in ("invoice", "quotation") else details[:60]
+        doc = docgen.create_document(kind, title, details)
+        return _r(doc["markdown"] +
+                  f"\n\n**Saved:** {kind} #{doc['id']} (PDF + markdown). "
+                  "Open My documents / share from the app to send it.",
+                  "docgen")
+
+    # Expenses / customers / stock / appointments / meetings / drafts
+    from services import business as biz
+    exp = biz.parse_expense(msg)
+    if exp:
+        saved = biz.add_expense(exp["amount"], exp["note"])
+        return _r(f"**Expense saved:** PKR {saved['amount']:,.0f} — "
+                  f"{saved['note']} ({saved['category']}).\n\n"
+                  "Say: expense report", "expense_add")
+    if re.search(r"\b(expense report|kharcha report|expenses)\b", low):
+        return _r(biz.expense_report("today" if "today" in low or "aaj" in low
+                                     else "month")["markdown"], "expense_report")
+    m = re.match(r"(?:udhar|credit)\s+(.+?)\s+(?:rs\.?|pkr)?\s*([\d,]+)$", msg, re.I)
+    if m:
+        cust = biz.upsert_customer(m.group(1), balance_delta=float(m.group(2).replace(",", "")))
+        return _r(f"**Udhar saved:** {cust['name']} now owes PKR {cust['balance']:,.0f}.",
+                  "customer_udhar")
+    m = re.match(r"(?:payment|wasooli)\s+(.+?)\s+(?:rs\.?|pkr)?\s*([\d,]+)$", msg, re.I)
+    if m:
+        cust = biz.upsert_customer(m.group(1), balance_delta=-float(m.group(2).replace(",", "")))
+        return _r(f"**Payment saved:** {cust['name']} balance is now PKR {cust['balance']:,.0f}.",
+                  "customer_payment")
+    if re.search(r"\b(my customers|customers|udhar list)\b", low):
+        rows = biz.list_customers()
+        if not rows:
+            return _r("No customers yet. Say: udhar Ahmed 5000", "customers")
+        return _r("## Customers\n\n| Name | Balance (PKR) | Phone |\n|---|---:|---|\n"
+                  + "\n".join(f"| {r['name']} | {r['balance']:,.0f} | {r['phone']} |"
+                              for r in rows), "customers")
+    m = re.match(r"(?:order)\s+(.+?)\s*[:,-]\s*(.+?)(?:\s+(?:rs\.?|pkr)?\s*([\d,]+))?$", msg, re.I)
+    if m:
+        order = biz.add_order(m.group(1), m.group(2),
+                              float((m.group(3) or "0").replace(",", "")))
+        return _r(f"**Order saved:** #{order['id']} {order['item']} for "
+                  f"{order['customer']} (PKR {order['amount']:,.0f}, pending).",
+                  "order_add")
+    if re.search(r"\b(my orders|orders list|pending orders)\b", low):
+        rows = biz.list_orders()
+        if not rows:
+            return _r("No orders yet. Say: order Ahmed: 10 shirts 5000", "orders")
+        return _r("## Orders\n\n" + "\n".join(
+            f"- #{r['id']} {r['item']} — {r['customer']} "
+            f"(PKR {r['amount']:,.0f}, {r['status']})" for r in rows), "orders")
+    m = re.match(r"(?:stock|inventory)\s+(.+?)\s+([\d.]+)\s*(pcs|kg|meter|m|box|dozen)?$", msg, re.I)
+    if m:
+        row = biz.set_stock(m.group(1), float(m.group(2)), m.group(3) or "pcs")
+        warn = " **Low stock alert!**" if row["quantity"] <= row["low_at"] else ""
+        return _r(f"**Stock saved:** {row['item']} = {row['quantity']} {row['unit']}.{warn}",
+                  "stock_set")
+    if re.search(r"\b(low stock|stock list|inventory|my stock)\b", low):
+        rows = biz.list_stock(low_only="low" in low)
+        if not rows:
+            return _r("No low stock. All good." if "low" in low else
+                      "No stock saved. Say: stock shirts 50 pcs", "stock_list")
+        return _r("## Stock\n\n" + "\n".join(
+            f"- {r['item']}: {r['quantity']} {r['unit']}"
+            + (" **(low)**" if r["quantity"] <= r["low_at"] else "")
+            for r in rows), "stock_list")
+    m = re.match(r"(?:appointment|meeting set|calendar)\s+(.+?)\s+(?:tomorrow|kal|today|aaj)?\s*"
+                 r"(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$", msg, re.I)
+    if m and re.search(r"appointment|calendar", low):
+        from datetime import datetime as _dt, timedelta as _td
+        hour = int(m.group(2)); minute = int(m.group(3) or 0)
+        if m.group(4) == "pm" and hour < 12:
+            hour += 12
+        day = 1 if re.search(r"tomorrow|kal", low) else 0
+        when = (_dt.now() + _td(days=day)).replace(hour=hour, minute=minute,
+                                                   second=0, microsecond=0)
+        if when <= _dt.now() and day == 0:
+            when += _td(days=1)
+        appt = biz.add_appointment(m.group(1).strip(), when.isoformat())
+        # Also a reminder so the phone notifies.
+        from services.tasks import schedule_reminder as _sched
+        _sched(f"Appointment: {appt['title']}", appt["starts_at"])
+        return _r(f"**Appointment saved:** {appt['title']} — "
+                  f"{appt['starts_at'][:16].replace('T', ' ')}. Reminder set too.",
+                  "appointment_add")
+    if re.search(r"\b(my appointments|calendar|appointments)\b", low):
+        rows = biz.list_appointments()
+        if not rows:
+            return _r("No upcoming appointments. Say: appointment doctor tomorrow at 5pm",
+                      "appointments")
+        return _r("## Appointments\n\n" + "\n".join(
+            f"- {r['title']} — {str(r['starts_at'])[:16].replace('T', ' ')}"
+            for r in rows), "appointments")
+    if re.search(r"\b(my meetings|meeting notes list)\b", low):
+        rows = biz.list_meetings()
+        if not rows:
+            return _r("No meetings yet. Record one from the menu or paste a transcript: meeting notes: ...",
+                      "meetings")
+        return _r("## Meetings\n\n" + "\n".join(
+            f"- #{r['id']} {r['title']} — {str(r['created_at'])[:10]}"
+            for r in rows), "meetings")
+    m = re.match(r"meeting notes[: ]+(.+)", msg, re.I | re.S)
+    if m:
+        meeting = biz.save_meeting("Meeting", m.group(1))
+        return _r(meeting["markdown"], "meeting_notes")
+    # Email / WhatsApp drafts — DRAFT ONLY, never auto-send.
+    m = re.match(r"(?:email draft|draft email|email likho)[: ]+(.+)", msg, re.I | re.S)
+    if m:
+        topic = m.group(1).strip()
+        return _r(f"## Email draft\n\n**Subject:** {topic[:70]}\n\n"
+                  f"Dear Sir/Madam,\n\nI am writing about {topic}. "
+                  "Please let me know a good time to discuss this.\n\n"
+                  "Thank you for your time.\n\nYours faithfully,\nYasir\n\n"
+                  "_Draft only — nothing was sent. Edit it, then send "
+                  "yourself from Gmail._", "email_draft")
+    m = re.match(r"(?:whatsapp draft|draft whatsapp|whatsapp reply)[: ]+(.+)", msg, re.I | re.S)
+    if m:
+        incoming = m.group(1).strip()
+        from services.responder import add_inbox, decide
+        row = add_inbox("whatsapp", "customer", incoming)
+        result = decide(row["id"])
+        return _r(f"## WhatsApp reply draft\n\n{result.get('draft_reply', '')}\n\n"
+                  "_Draft only — Digital You never sends WhatsApp messages "
+                  "by itself. Copy, edit, and send yourself._",
+                  "whatsapp_draft")
+    m = re.match(r"(?:my city|set city|location)[: ]+(.+)$", low)
+    if m:
+        from services.briefing_ext import set_city
+        loc = set_city(m.group(1))
+        return _r(f"Location set to {loc['city']}. Weather and prayer times "
+                  "in your briefing will use it." if loc else
+                  "City not found. Try: my city Lahore", "set_city")
+
+    # Health / travel / quran / hadith / CV / usage (25-27, 29, 33)
+    from services import life
+    m = re.match(r"health\s+(bp|weight|sugar|medicine|pulse|temp)\s+(.+)$", msg, re.I)
+    if m:
+        row = life.add_health(m.group(1).lower(), m.group(2).strip())
+        return _r(f"**Health saved:** {row['kind']} {row['value']}. "
+                  "Say: my health record", "health_add")
+    if re.search(r"\b(my health|health record|health report)\b", low):
+        return _r(life.health_summary(), "health")
+    m = re.match(r"(?:travel|trip plan|travel plan)[: ]+(.+?)(?:\s+(\d+)\s*days?)?"
+                 r"(?:\s+budget\s+([\d,]+))?$", msg, re.I)
+    if m:
+        return _r(life.travel_plan(m.group(1).strip(),
+                                   int(m.group(2) or 3), m.group(3) or ""),
+                  "travel")
+    m = re.match(r"(?:quran|ayat)[: ]+(.+)$", msg, re.I)
+    if m:
+        return _r(life.quran_search(m.group(1).strip()), "quran")
+    m = re.match(r"hadith[: ]+(.+)$", msg, re.I)
+    if m:
+        return _r(life.hadith_note(m.group(1).strip()), "hadith")
+    m = re.match(r"(?:cv|resume)[: ]*(.*)$", msg, re.I | re.S)
+    if m and re.search(r"\b(cv|resume)\b", low):
+        return _r(life.cv_markdown(m.group(1).strip()), "cv")
+    m = re.match(r"interview(?: prep| practice)?[: ]*(.*)$", msg, re.I)
+    if m and "interview" in low:
+        return _r(life.interview_prep(m.group(1).strip() or "network engineer"),
+                  "interview")
+    if re.search(r"\b(usage report|my usage|usage)\b", low):
+        return _r(life.usage_report()["markdown"], "usage")
+    if re.search(r"\b(backup|my backup)\b", low):
+        return _r("Your backup is in Settings -> Backup and restore. "
+                  "It downloads your own data as a zip file. "
+                  "Restore uploads the same zip.", "backup_info")
 
     # Help / quick actions
     if low in ("help", "menu", "commands", "quick actions", "kya kar sakte ho",
@@ -132,6 +363,14 @@ def route(message: str, status_fn=None):
     if re.search(r"(who is the owner|owner kaun|who made you|tumhe kis ne banaya)", low):
         return _r("The owner of Digital You is Yasir (loly).", "owner")
     if re.search(r"(what is my name|mera naam kya|mera name kya)", low):
+        from services.auth_users import current_user_id, username_for
+        account = username_for(current_user_id.get())
+        if account:
+            facts = brain_svc.profile()["facts"]
+            told = next((f for f in facts if "name is" in f.lower()), None)
+            extra = f" You told me: {told}." if told else ""
+            return _r(f"Your name is {account.capitalize()} "
+                      f"(this account).{extra}", "my_name")
         facts = brain_svc.profile()["facts"]
         name = next((f for f in facts if "name is" in f.lower()), None)
         return _r(name + "." if name else
@@ -198,12 +437,13 @@ def route(message: str, status_fn=None):
             f"- {i.get('filename','file')} ({i.get('size',0)} bytes)" for i in items[:20]),
             "attachments_list")
     if re.search(r"\b(my reminders|reminders list|mere reminders)\b", low):
-        from services.tasks import list_reminders
-        items = list_reminders(limit=20)
+        items = _list_reminders(status="pending", limit=20)
         if not items:
-            return _r("No reminders.", "reminders_list")
-        return _r("Reminders:\n" + "\n".join(
-            f"- {i.get('text') or i.get('title','')} {i.get('due_at','')}" for i in items), "reminders_list")
+            return _r("No pending reminders. Say: remind me to call bhai tomorrow at 5pm",
+                      "reminders_list")
+        return _r("## Your reminders\n\n" + "\n".join(
+            f"- #{i['id']} {i['text']} — {str(i['remind_at'])[:16].replace('T', ' ')}"
+            for i in items) + "\n\nSay: done reminder <number>", "reminders_list")
     if re.search(r"\b(my documents|documents list)\b", low):
         from services.tasks import list_documents
         items = list_documents(limit=20)

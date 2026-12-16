@@ -21,6 +21,7 @@ import hmac
 import re
 import secrets
 
+from core.config import settings
 from database.db import get_connection, init_db
 
 current_user_id: contextvars.ContextVar[int] = contextvars.ContextVar(
@@ -52,28 +53,95 @@ def _token_hash(token: str) -> str:
 
 
 def _public(row) -> dict:
+    keys = row.keys()
     return {"id": row["id"], "username": row["username"],
-            "display_name": row["display_name"], "created_at": row["created_at"]}
+            "display_name": row["display_name"], "created_at": row["created_at"],
+            "role": row["role"] if "role" in keys else "user",
+            "status": row["status"] if "status" in keys else "approved"}
 
 
-def register(username: str, password: str, display_name: str = "") -> dict:
-    """Create an account + session. Raises ValueError on bad input/taken name."""
+def registration_mode() -> str:
+    mode = (settings.registration_mode or "").strip().lower()
+    if mode in ("open", "invite", "closed"):
+        return mode
+    return "invite" if settings.auth_required else "open"
+
+
+def register(username: str, password: str, display_name: str = "",
+             invite_code: str = "") -> dict:
+    """Create an account. First account = owner, always approved.
+    Invite mode: valid invite code approves now, otherwise the account
+    is pending until the owner approves it (no token yet).
+    Closed mode: no new accounts. Raises ValueError on bad input."""
     init_db()
     username = username.strip().lower()
     if not _USERNAME_RE.match(username):
-        raise ValueError("username 3-32 characters ho: a-z, 0-9, _ . -")
+        raise ValueError("Username must be 3-32 characters: a-z, 0-9, _ . -")
     if len(password) < 6:
-        raise ValueError("password kam se kam 6 characters ka ho")
+        raise ValueError("Password must be at least 6 characters.")
+    mode = registration_mode()
     with get_connection() as conn:
         if conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone():
-            raise ValueError("ye username pehle se liya hua hai")
+            raise ValueError("This username is already taken.")
+        count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        first = count == 0
+        if mode == "closed" and not first:
+            raise ValueError("Registration is closed. Ask the owner, Yasir, for an account.")
+        approved = first or mode == "open" or (
+            bool(settings.invite_code)
+            and hmac.compare_digest(invite_code.strip(), settings.invite_code))
+        # Super admin is ONLY the configured owner username (yasir).
+        # Registering first, or any role value, never makes a super admin.
+        role = "owner" if username == settings.owner_username.strip().lower() else "family"
+        status = "approved" if approved else "pending"
         cur = conn.execute(
-            "INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)",
-            (username, display_name.strip() or username, _hash_password(password)),
+            "INSERT INTO users (username, display_name, password_hash, role, status)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (username, display_name.strip() or username,
+             _hash_password(password), role, status),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return {"user": _public(row), "token": _new_session(row["id"])}
+    if status == "pending":
+        return {"user": _public(row), "token": None, "pending": True,
+                "message": "Account created. Please wait — the owner, Yasir, "
+                           "must approve it before you can log in."}
+    return {"user": _public(row), "token": _new_session(row["id"]), "pending": False}
+
+
+def is_super_admin(user_id: int) -> bool:
+    """ONLY the configured owner username (default: yasir) is super
+    admin. Server-side check on every admin endpoint; role column or
+    registration order can never grant it."""
+    if not user_id:
+        return False
+    return username_for(user_id).lower() == settings.owner_username.strip().lower()
+
+
+def is_admin(user_id: int) -> bool:
+    return is_super_admin(user_id)
+
+
+def pending_users() -> list[dict]:
+    init_db()
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM users WHERE status = 'pending' ORDER BY id").fetchall()
+    return [_public(r) for r in rows]
+
+
+def set_user_status(user_id: int, status: str) -> bool:
+    if status not in ("approved", "rejected"):
+        return False
+    init_db()
+    with get_connection() as conn:
+        cur = conn.execute("UPDATE users SET status = ? WHERE id = ? AND role != 'owner'",
+                           (status, user_id))
+        conn.commit()
+        if status == "rejected":
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            conn.commit()
+        return cur.rowcount > 0
 
 
 def login(username: str, password: str) -> dict | None:
@@ -84,6 +152,9 @@ def login(username: str, password: str) -> dict | None:
         ).fetchone()
     if row is None or not _check_password(password, row["password_hash"]):
         return None
+    if "status" in row.keys() and row["status"] != "approved":
+        raise PermissionError(
+            "Your account is waiting for approval from the owner, Yasir.")
     return {"user": _public(row), "token": _new_session(row["id"])}
 
 
@@ -108,7 +179,9 @@ def user_for_token(token: str) -> dict | None:
             "WHERE s.token_hash = ?",
             (_token_hash(token),),
         ).fetchone()
-    return _public(row) if row else None
+    if row is None or ("status" in row.keys() and row["status"] != "approved"):
+        return None
+    return _public(row)
 
 
 def logout(token: str) -> bool:
@@ -119,3 +192,65 @@ def logout(token: str) -> bool:
         )
         conn.commit()
         return cur.rowcount > 0
+
+
+ROLES = ("owner", "family", "limited", "kids")
+# What each role may do. Owner: everything. Family: normal use, no
+# admin/keys. Limited: chat, memory, dictionary, reminders only.
+ROLE_PERMISSIONS = {
+    "owner": {"chat", "memory", "dictionary", "reminders", "research",
+              "video", "documents", "integrations", "ai_keys", "admin",
+              "nettools", "vision"},
+    "family": {"chat", "memory", "dictionary", "reminders", "research",
+               "video", "documents", "nettools", "vision",
+               "integrations", "ai_keys"},
+    "limited": {"chat", "memory", "dictionary", "reminders"},
+    # Kids mode: safe study only — no apps, keys, tools, research web.
+    "kids": {"chat", "dictionary", "memory"},
+}
+
+
+def user_role(user_id: int) -> str:
+    if is_super_admin(user_id):
+        return "owner"
+    init_db()
+    with get_connection() as conn:
+        row = conn.execute("SELECT role FROM users WHERE id = ?", (user_id,)).fetchone()
+    role = row["role"] if row else "family"
+    return role if role in ROLES else "family"
+
+
+def can(user_id: int, permission: str) -> bool:
+    if user_id == 0:
+        return True  # legacy/local no-login mode
+    return permission in ROLE_PERMISSIONS.get(user_role(user_id), set())
+
+
+def set_role(user_id: int, role: str) -> bool:
+    if role not in ROLES:
+        return False
+    if role == "owner" and not is_super_admin(user_id):
+        return False  # owner/super admin is yasir only, never assignable
+    init_db()
+    with get_connection() as conn:
+        cur = conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def list_users() -> list[dict]:
+    init_db()
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM users ORDER BY id").fetchall()
+    return [_public(r) for r in rows]
+
+
+def username_for(user_id: int) -> str:
+    """Current account's username ('' for legacy/no-login)."""
+    if not user_id:
+        return ""
+    init_db()
+    with get_connection() as conn:
+        row = conn.execute("SELECT username FROM users WHERE id = ?",
+                           (user_id,)).fetchone()
+    return row["username"] if row else ""

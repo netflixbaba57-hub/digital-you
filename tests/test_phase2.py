@@ -196,7 +196,7 @@ def test_chat_fallback_video_and_reminder_honest():
     assert "upload" in r.json()["reply"].lower()
     r = client.post("/api/chat", json={"message": "remind me to call tomorrow"})
     assert r.json()["intent"] == "set_reminder"
-    assert "save nahi hua" in r.json()["reply"]
+    assert "Reminder saved" in r.json()["reply"]  # reminders really save now (suggestion 4)
 
 
 def test_chat_rejects_empty():

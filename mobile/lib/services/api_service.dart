@@ -31,6 +31,8 @@ class ChatReply {
     this.imageKind,
     this.remembered = const <String>[],
     this.conversationId,
+    this.timingsMs = const <String, dynamic>{},
+    this.cached = false,
   });
 
   factory ChatReply.fromJson(Map<String, dynamic> json) => ChatReply(
@@ -46,6 +48,8 @@ class ChatReply {
         imageKind: json['image_kind'] as String?,
         remembered: (json['remembered'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
         conversationId: (json['conversation_id'] as num?)?.toInt(),
+        timingsMs: (json['timings_ms'] as Map<String, dynamic>?) ?? const <String, dynamic>{},
+        cached: json['cached'] as bool? ?? false,
       );
 
   final String reply;
@@ -63,10 +67,18 @@ class ChatReply {
   final String? imageBase64;
   final String? imageKind;
   final List<String> remembered;
+  final Map<String, dynamic> timingsMs;
+  final bool cached;
 
   /// Short label shown under the assistant's message, e.g. "Ollama • llama3.1:8b".
   String get label {
-    final via = source == 'ollama' ? 'Ollama' : 'Local fallback';
+    final via = cached
+        ? 'Instant (saved answer)'
+        : source == 'corpus-fast'
+            ? 'Fast answer'
+            : source == 'ollama'
+                ? 'Ollama'
+                : source;
     final toolPart = tool == null ? '' : ' • $tool';
     final memoryPart = memoryUsed ? ' • memory' : '';
     return '$via • $model • $intent$toolPart$memoryPart';
@@ -400,6 +412,14 @@ class ApiService {
   static String? authToken;
   static String? authUsername;
 
+  /// Greet THIS logged-in user by their own name. Yasir sees Yasir,
+  /// Ahad sees Ahad — never a fixed name. Cleared on logout.
+  static String get greetingName {
+    final String name = (authUsername ?? '').trim();
+    if (name.isEmpty) return 'there';
+    return name[0].toUpperCase() + name.substring(1);
+  }
+
   static String _tokenKeyFor(String url) => 'auth_token::$url';
   static String _usernameKeyFor(String url) => 'auth_username::$url';
 
@@ -526,14 +546,17 @@ class ApiService {
       };
 
   /// Register a new separate account. Returns error text or null on success.
-  Future<String?> register(String username, String password) =>
-      _authCall('/api/auth/register', username, password);
+  Future<String?> register(String username, String password,
+          {String inviteCode = ''}) =>
+      _authCall('/api/auth/register', username, password,
+          inviteCode: inviteCode);
 
   /// Log in to an existing account. Returns error text or null on success.
   Future<String?> login(String username, String password) =>
       _authCall('/api/auth/login', username, password);
 
-  Future<String?> _authCall(String path, String username, String password) async {
+  Future<String?> _authCall(String path, String username, String password,
+      {String inviteCode = ''}) async {
     try {
       final http.Response r = await http
           .post(_uri(path),
@@ -541,12 +564,17 @@ class ApiService {
               body: jsonEncode(<String, String>{
                 'username': username,
                 'password': password,
+                if (inviteCode.isNotEmpty) 'invite_code': inviteCode,
               }))
           .timeout(const Duration(seconds: 15));
       final Map<String, dynamic> json =
           jsonDecode(r.body) as Map<String, dynamic>;
       if (r.statusCode != 200) {
         return friendlyHttpError(r);
+      }
+      if (json['pending'] == true || json['token'] == null) {
+        return json['message'] as String? ??
+            'Account created. Please wait for owner approval.';
       }
       final Map<String, dynamic> user = json['user'] as Map<String, dynamic>;
       await saveAuth(json['token'] as String, user['username'] as String, serverUrl: baseUrl);
@@ -705,6 +733,162 @@ class ApiService {
         .timeout(const Duration(seconds: 180));
     if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
     return ChatReply.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
+  }
+
+  /// Streaming chat (SSE): [onPartial] is called with the answer text
+  /// so far as tokens arrive, so first words show fast. Falls back to
+  /// plain sendChat when the server is old (no /chat/stream).
+  Future<ChatReply> sendChatStream(
+    String message, {
+    required void Function(String partial) onPartial,
+    List<String> attachmentIds = const <String>[],
+    int? conversationId,
+  }) async {
+    final http.Client client = http.Client();
+    try {
+      final http.Request request = http.Request('POST', _uri('/api/chat/stream'))
+        ..headers.addAll(_headers)
+        ..body = jsonEncode(<String, dynamic>{
+          'message': message,
+          if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
+          if (conversationId != null) 'conversation_id': conversationId,
+        });
+      final http.StreamedResponse streamed =
+          await client.send(request).timeout(const Duration(seconds: 30));
+      if (streamed.statusCode == 404 || streamed.statusCode == 405) {
+        return sendChat(message,
+            attachmentIds: attachmentIds, conversationId: conversationId);
+      }
+      if (streamed.statusCode != 200) {
+        final String body = await streamed.stream.bytesToString();
+        throw Exception('Server error ${streamed.statusCode}: $body');
+      }
+      final StringBuffer partial = StringBuffer();
+      ChatReply? done;
+      await for (final String line in streamed.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .timeout(const Duration(seconds: 180))) {
+        if (!line.startsWith('data:')) continue;
+        final Map<String, dynamic> event =
+            jsonDecode(line.substring(5).trim()) as Map<String, dynamic>;
+        if (event['type'] == 'token') {
+          partial.write(event['text'] as String? ?? '');
+          onPartial(partial.toString());
+        } else if (event['type'] == 'done') {
+          done = ChatReply.fromJson(event);
+        }
+      }
+      if (done != null) return done;
+      if (partial.isNotEmpty) {
+        return ChatReply(
+            reply: partial.toString(), source: 'stream', model: '',
+            intent: 'general_chat');
+      }
+      throw Exception('Empty reply from server.');
+    } finally {
+      client.close();
+    }
+  }
+
+  static const String appVersion = '1.4.0';
+
+  Future<Map<String, dynamic>> appVersionInfo() async {
+    final http.Response r = await http.get(_uri('/api/app/version'),
+        headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<List<Map<String, dynamic>>> listReminders() async {
+    final http.Response r = await http.get(_uri('/api/reminders'),
+        headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) return <Map<String, dynamic>>[];
+    return ((jsonDecode(r.body) as Map<String, dynamic>)['reminders']
+            as List<dynamic>? ?? <dynamic>[])
+        .whereType<Map<String, dynamic>>().toList();
+  }
+
+  Future<List<Map<String, dynamic>>> adminTraining(
+      {String q = '', String kind = ''}) async {
+    final http.Response r = await http
+        .get(_uri('/api/admin/training?q=${Uri.encodeQueryComponent(q)}&kind=$kind'),
+            headers: _headers)
+        .timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    final Map<String, dynamic> body =
+        jsonDecode(r.body) as Map<String, dynamic>;
+    return (body['items'] as List<dynamic>? ?? <dynamic>[])
+        .map((dynamic e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<void> adminTrainingApprove(String table, int id) async {
+    await http.post(_uri('/api/admin/training/$table/$id/approve'),
+        headers: _headers);
+  }
+
+  Future<void> adminTrainingDelete(String table, int id) async {
+    await http.delete(_uri('/api/admin/training/$table/$id'),
+        headers: _headers);
+  }
+
+  Future<Map<String, dynamic>> usageReport() async {
+    final http.Response r = await http.get(_uri('/api/usage'), headers: _headers)
+        .timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> offlinePack() async {
+    final http.Response r = await http.get(_uri('/api/offline/pack?limit=2000'),
+        headers: _authHeaders).timeout(const Duration(seconds: 60));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<List<Map<String, dynamic>>> pendingUsers() async {
+    final http.Response r = await http.get(_uri('/api/auth/pending'),
+        headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) return <Map<String, dynamic>>[];
+    return ((jsonDecode(r.body) as Map<String, dynamic>)['pending']
+            as List<dynamic>? ?? <dynamic>[])
+        .whereType<Map<String, dynamic>>().toList();
+  }
+
+  Future<List<Map<String, dynamic>>> listUsers() async {
+    final http.Response r = await http.get(_uri('/api/auth/users'),
+        headers: _authHeaders).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) return <Map<String, dynamic>>[];
+    return ((jsonDecode(r.body) as Map<String, dynamic>)['users']
+            as List<dynamic>? ?? <dynamic>[])
+        .whereType<Map<String, dynamic>>().toList();
+  }
+
+  Future<void> approveUser(int id, {bool approve = true}) async {
+    await http.post(_uri('/api/auth/${approve ? 'approve' : 'reject'}/$id'),
+        headers: _headers).timeout(const Duration(seconds: 10));
+  }
+
+  Future<void> setUserRole(int id, String role) async {
+    await http.post(_uri('/api/auth/users/$id/role'), headers: _headers,
+        body: jsonEncode(<String, String>{'role': role}))
+        .timeout(const Duration(seconds: 10));
+  }
+
+  Future<Map<String, dynamic>> askPhoto(String path, String question) async {
+    final http.MultipartRequest req =
+        http.MultipartRequest('POST', _uri('/api/vision/ask'))
+          ..headers.addAll(_authHeaders)
+          ..fields['question'] = question
+          ..files.add(await http.MultipartFile.fromPath('image', path));
+    final http.StreamedResponse streamed =
+        await req.send().timeout(const Duration(seconds: 120));
+    final String body = await streamed.stream.bytesToString();
+    if (streamed.statusCode != 200) {
+      throw Exception('Photo question failed (${streamed.statusCode}).');
+    }
+    return jsonDecode(body) as Map<String, dynamic>;
   }
 
   Future<List<Map<String, dynamic>>> listConversations() async {

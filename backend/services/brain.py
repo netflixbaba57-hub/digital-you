@@ -24,7 +24,57 @@ from core.config import settings
 from services.intent import IntentResult, classify
 from services.memory_service import search_memories
 from services.ollama_client import OllamaClient, default_client
+from services.answer_format import FORMAT_INSTRUCTIONS, format_answer
 from services.personality import build_personality_prompt, get_profile
+
+def _current_user_note() -> str:
+    """Greet/address the CURRENT logged-in user by their own name.
+    Yasir is the owner, but Ahad must be called Ahad, never Yasir."""
+    try:
+        from services.auth_users import current_user_id, username_for
+        name = username_for(current_user_id.get())
+        if name:
+            return (f" The current logged-in user is {name}. Address "
+                    f"them as {name}. Do not call them Yasir unless "
+                    f"their username is yasir.")
+    except Exception:
+        pass
+    return ""
+
+
+def ollama_allowed() -> bool:
+    """Ollama is ONLY for super admin Yasir. Normal users use corpus,
+    dictionary, internet research sources, and their OWN API key
+    (Gemini/Claude/OpenAI) for model generation. uid 0 = local dev
+    with no login (production AUTH_REQUIRED blocks unauthenticated)."""
+    try:
+        from services.auth_users import current_user_id, is_super_admin
+        uid = current_user_id.get()
+        return uid == 0 or is_super_admin(uid)
+    except Exception:
+        return False
+
+
+OLLAMA_LOCKED_NOTE = (
+    "The local Ollama model is only for the owner, Yasir. "
+    "You can still use everything else: corpus answers, dictionary, "
+    "internet research, reminders, expenses and all tools. "
+    "For AI model answers, add your own free Gemini key (or Claude / "
+    "OpenAI key) in Menu -> Choose your AI."
+)
+
+
+def _kids_note() -> str:
+    try:
+        from services.auth_users import current_user_id, user_role
+        if user_role(current_user_id.get()) == "kids":
+            return (" KIDS MODE: safe study help only. Simple words, "
+                    "school topics, stories and dictionary. Refuse "
+                    "anything unsafe, personal, or adult in simple words.")
+    except Exception:
+        pass
+    return ""
+
 
 SYSTEM_PROMPT = (
     "You are Digital You, owned by Yasir (nickname loly). If asked who "
@@ -34,7 +84,8 @@ SYSTEM_PROMPT = (
     "You are Digital You, a helpful personal AI assistant running entirely "
     "on the user's own computer and phone. Reply in the user's language — "
     "English, or Roman Urdu mixed with English when the user writes that way. "
-    "Keep replies short and useful. You are an AI, not a human; never claim "
+    "Keep replies short and useful. " + FORMAT_INSTRUCTIONS + " "
+    "You are an AI, not a human; never claim "
     "to be the user or any other person. Never invent the user's schedule, "
     "never confirm a meeting or a commitment, and never say you saved, sent, "
     "or booked anything unless the tools confirm it. If you do not know "
@@ -42,7 +93,7 @@ SYSTEM_PROMPT = (
 )
 
 
-def _retrieve_memories(message: str, limit: int = 3) -> tuple[str, list[int]]:
+def _retrieve_memories(message: str, limit: int = 3) -> tuple[str, list[int], list]:
     """Phase 5 semantic retrieval over stored memories.
 
     Returns (context text, [memory ids used]). Empty when nothing scores
@@ -51,9 +102,10 @@ def _retrieve_memories(message: str, limit: int = 3) -> tuple[str, list[int]]:
     """
     hits = search_memories(message, limit=limit)
     if not hits:
-        return "", []
+        return "", [], []
     lines = [f"- {m['content']} (from memory #{m['id']}, {m['category']})" for m in hits]
-    return "Relevant memories the user stored earlier:\n" + "\n".join(lines), [m["id"] for m in hits]
+    return ("Relevant memories the user stored earlier:\n" + "\n".join(lines),
+            [m["id"] for m in hits], hits)
 
 
 def _retrieve_videos(message: str) -> str:
@@ -130,13 +182,24 @@ def _fallback_reply(message: str, result: IntentResult, context: str) -> str:
     return f"{tag} Aapne kaha: {message}. Local AI model (Ollama) abhi reachable nahi hai, is liye main sirf ye local reply de sakta hoon."
 
 
-def _corpus_fast_answer(message: str) -> dict | None:
-    """High-confidence corpus hit -> answer directly, no Ollama wait.
-    Corpus rows are "question answer" in one content field; strip the
-    matched question prefix when present."""
-    hits = search_memories(message, limit=1)
-    if not hits or hits[0].get("score", 0) < 0.42:
+def _corpus_fast_answer(message: str, hits: list | None = None) -> dict | None:
+    """High-confidence corpus hit -> answer directly, no Ollama wait
+    (target <1s). Corpus rows are "question answer" in one content
+    field; strip the matched question prefix when present.
+    Threshold: score >= 0.42 alone, or >= 0.32 with strong word
+    overlap between question and stored row (tuned so paraphrases
+    hit fast but unrelated rows do not answer)."""
+    hits = hits if hits is not None else search_memories(message, limit=3)
+    if not hits:
         return None
+    top = hits[0]
+    score = top.get("score", 0)
+    if score < 0.42:
+        words = {w for w in message.lower().split() if len(w) > 2}
+        content_words = set(top["content"].lower().split())
+        overlap = (len(words & content_words) / len(words)) if words else 0
+        if score < 0.32 or overlap < 0.6:
+            return None
     content = hits[0]["content"].strip()
     # Answer usually starts after the question mark of stored question.
     qpos = content.find("? ")
@@ -167,11 +230,12 @@ def answer(
     result = classify(message)
     context = ""
     memory_ids: list[int] = []
+    hits: list = []
     # Phase 5: retrieve relevant memories semantically — for questions
     # about stored facts (ask_memory) and for general questions that a
     # stored fact may answer. Greetings / time / status need no memory.
     if result.intent in ("ask_memory", "general_chat"):
-        context, memory_ids = _retrieve_memories(message)
+        context, memory_ids, hits = _retrieve_memories(message)
         # Always include user's own personal facts (name/work/preferences)
         # so recall works even when search score is low.
         try:
@@ -190,19 +254,20 @@ def answer(
     if result.intent == "find_video":
         context = _retrieve_videos(message)
 
-    if voice and result.intent in ("ask_memory", "general_chat"):
-        fast = _corpus_fast_answer(message)
+    if result.intent in ("ask_memory", "general_chat"):
+        fast = _corpus_fast_answer(message, hits=hits)
         if fast:
+            fast["reply"] = format_answer(fast["reply"]) if not voice else fast["reply"]
             return fast
     ollama = client or default_client
     model = getattr(ollama, "model", settings.ollama_model)
 
     # Try the local model first (cheap reachability check avoids a long
     # generate timeout when Ollama is simply not running).
-    if ollama.is_reachable():
+    if ollama_allowed() and ollama.is_reachable():
         # Phase 4: the system prompt now carries the learned personality
         # style plus the safety guard (never literally loly, no commitments).
-        system_prompt = SYSTEM_PROMPT + "\n\n" + build_personality_prompt()
+        system_prompt = SYSTEM_PROMPT + _current_user_note() + _kids_note() + "\n\n" + build_personality_prompt()
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
         for turn in (history or [])[-settings.brain_max_history :]:
             if isinstance(turn, dict) and turn.get("role") in ("user", "assistant"):
@@ -221,7 +286,7 @@ def answer(
             reply = ollama.chat(messages)
         if reply:
             return {
-                "reply": reply,
+                "reply": reply if voice else format_answer(reply),
                 "source": "ollama",
                 "model": model,
                 "intent": result.intent,
@@ -231,9 +296,13 @@ def answer(
                 "memory_ids": memory_ids,
             }
 
+    fallback = _fallback_reply(message, result, context)
+    if not ollama_allowed():
+        fallback = (fallback + "\n\n" + OLLAMA_LOCKED_NOTE
+                    if context else OLLAMA_LOCKED_NOTE)
     return {
-        "reply": _fallback_reply(message, result, context),
-        "source": "fallback",
+        "reply": (fallback if voice else format_answer(fallback)),
+        "source": "fallback" if ollama_allowed() else "ollama_locked",
         "model": model,
         "intent": result.intent,
         "tool": result.tool,
@@ -241,3 +310,65 @@ def answer(
         "memory_used": bool(memory_ids),
         "memory_ids": memory_ids,
     }
+
+
+def answer_stream(message: str, history: list[dict] | None = None,
+                  client: OllamaClient | None = None):
+    """Yield ("token", text) events then ("done", result_dict).
+
+    Corpus/router-speed answers arrive as a few chunks immediately;
+    Ollama answers stream token by token so first words show fast
+    instead of waiting for the whole reply.
+    """
+    from services.brain_profile import safety_refusal
+    if safety_refusal(message):
+        result = answer(message, history=history, client=client)
+        yield ("token", result["reply"])
+        yield ("done", result)
+        return
+    result_intent = classify(message)
+    hits: list = []
+    context = ""
+    memory_ids: list[int] = []
+    if result_intent.intent in ("ask_memory", "general_chat"):
+        context, memory_ids, hits = _retrieve_memories(message)
+        fast = _corpus_fast_answer(message, hits=hits)
+        if fast:
+            fast["reply"] = format_answer(fast["reply"])
+            for chunk in _chunks(fast["reply"]):
+                yield ("token", chunk)
+            yield ("done", fast)
+            return
+    ollama = client or default_client
+    if ollama_allowed() and ollama.is_reachable() and hasattr(ollama, "chat_stream"):
+        system_prompt = SYSTEM_PROMPT + _current_user_note() + _kids_note() + "\n\n" + build_personality_prompt()
+        messages: list[dict] = [{"role": "system", "content": system_prompt}]
+        for turn in (history or [])[-settings.brain_max_history:]:
+            if isinstance(turn, dict) and turn.get("role") in ("user", "assistant"):
+                messages.append({"role": turn["role"],
+                                 "content": str(turn.get("content", ""))})
+        user_content = f"{context}\n\nUser question: {message}" if context else message
+        messages.append({"role": "user", "content": user_content})
+        parts: list[str] = []
+        for token in ollama.chat_stream(messages):
+            parts.append(token)
+            yield ("token", token)
+        reply = "".join(parts).strip()
+        if reply:
+            yield ("done", {"reply": format_answer(reply), "source": "ollama",
+                            "model": getattr(ollama, "model", settings.ollama_model),
+                            "intent": result_intent.intent, "tool": result_intent.tool,
+                            "confidence": result_intent.confidence,
+                            "memory_used": bool(memory_ids), "memory_ids": memory_ids})
+            return
+    result = answer(message, history=history, client=client)
+    for chunk in _chunks(result["reply"]):
+        yield ("token", chunk)
+    yield ("done", result)
+
+
+def _chunks(text: str, size: int = 240):
+    """Split a ready answer into paragraph chunks for SSE."""
+    parts = [p for p in text.split("\n\n") if p.strip()] or [text]
+    for i, part in enumerate(parts):
+        yield part if i == 0 else "\n\n" + part

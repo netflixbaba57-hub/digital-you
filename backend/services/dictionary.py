@@ -135,20 +135,28 @@ def lookup(word: str, lang: str = "en") -> dict:
     return out
 
 def format_answer(entry: dict) -> str:
-    lines = [f"**{entry['word']}**"]
-    if entry.get("urdu_meaning"):
-        lines.append(f"Urdu meaning: {entry['urdu_meaning']}")
-    if entry.get("english_meaning"):
-        lines.append(f"English meaning: {entry['english_meaning']}")
-    for m in entry.get("meanings", [])[:4]:
-        lines.append(f"({m['part_of_speech']}) {m['definition']}")
+    lines = [f"## {entry['word']}"]
+    summary = entry.get("urdu_meaning") or entry.get("english_meaning") or (
+        entry["meanings"][0]["definition"] if entry.get("meanings") else "")
+    if summary:
+        lines += ["", f"**Summary:** {summary}"]
+    if entry.get("urdu_meaning") or entry.get("english_meaning"):
+        lines += ["", "## Meaning"]
+        if entry.get("urdu_meaning"):
+            lines.append(f"- **Urdu:** {entry['urdu_meaning']}")
+        if entry.get("english_meaning"):
+            lines.append(f"- **English:** {entry['english_meaning']}")
+    if entry.get("meanings"):
+        lines += ["", "## Definitions"]
+        for m in entry["meanings"][:4]:
+            lines.append(f"- _({m['part_of_speech']})_ {m['definition']}")
     if entry.get("examples"):
-        lines.append(f"Example: {entry['examples'][0]}")
+        lines += ["", f"**Example:** {entry['examples'][0]}"]
     if entry.get("synonyms"):
-        lines.append("Synonyms: " + ", ".join(entry["synonyms"][:6]))
+        lines.append(f"**Synonyms:** {', '.join(entry['synonyms'][:6])}")
     if entry.get("antonyms"):
-        lines.append("Antonyms: " + ", ".join(entry["antonyms"][:6]))
-    lines.append(f"Source: {entry.get('source', '')}")
+        lines.append(f"**Antonyms:** {', '.join(entry['antonyms'][:6])}")
+    lines += ["", f"_Source: {entry.get('source', '')}_"]
     if entry.get("note"):
         lines.append(entry["note"])
     return "\n".join(lines)

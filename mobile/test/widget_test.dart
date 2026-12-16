@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:digital_you/main.dart';
+import 'package:digital_you/services/api_service.dart';
 import 'package:digital_you/screens/home_screen.dart';
 import 'package:digital_you/screens/image_viewer_screen.dart';
+import 'package:digital_you/widgets/markdown_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +14,7 @@ void main() {
   imageViewerTests();
   quickActionTests();
   drawerTests();
+  markdownTests();
   testWidgets('Fresh install shows login page with server list', (WidgetTester tester) async {
     // The app reads the biometric-lock flag from SharedPreferences on
     // startup; without mock values that call never completes in a
@@ -91,6 +94,7 @@ void drawerTests() {
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
+    ApiService.authUsername = 'yasir';
     await tester.pumpWidget(
         const MaterialApp(home: MainShell(onLoggedOut: _noop)));
     await tester.pump(const Duration(milliseconds: 300));
@@ -107,7 +111,49 @@ void drawerTests() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.menu), findsOneWidget);
+    expect(find.text('Hello, Yasir'), findsOneWidget);
+  });
+
+  testWidgets('Greeting follows logged-in user, logout clears name',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    ApiService.authUsername = 'ahad';
+    await tester.pumpWidget(
+        const MaterialApp(home: MainShell(onLoggedOut: _noop)));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Hello, Ahad'), findsOneWidget);
+    expect(find.text('Hello, Yasir'), findsNothing);
+    await ApiService.clearAuth();
+    expect(ApiService.authUsername, isNull);
+    expect(ApiService.greetingName, 'there');
   });
 }
 
 void _noop() {}
+
+
+void markdownTests() {
+  testWidgets('Markdown answer: heading, list, table, code copy',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: MarkdownText(
+            '**Summary:** All good.\n\n## Steps\n1. First check\n'
+            '2. Then test\n\n- bullet one\n\n'
+            '| A | B |\n|---|---|\n| 1 | 2 |\n\n'
+            '```\n/ip firewall nat print\n```\n\n'
+            'See [docs](https://example.com) now.',
+          ),
+        ),
+      ),
+    ));
+    expect(find.textContaining('Summary:'), findsOneWidget);
+    expect(find.textContaining('Steps'), findsOneWidget);
+    expect(find.textContaining('First check'), findsOneWidget);
+    expect(find.textContaining('bullet one'), findsOneWidget);
+    expect(find.byType(Table), findsOneWidget);
+    expect(find.byIcon(Icons.copy), findsOneWidget);
+    expect(find.text('docs'), findsOneWidget);
+  });
+}

@@ -12,6 +12,21 @@ class Settings(BaseSettings):
     # Bearer session token (register/login stay open). Set AUTH_REQUIRED=true
     # on the deployed backend; tests/local default keeps legacy access.
     auth_required: bool = False
+    # Registration lock: open | invite | closed. Empty = invite when
+    # AUTH_REQUIRED is on (production), open for local tests/dev.
+    # First account ever = owner, always approved. Invite mode: valid
+    # INVITE_CODE approves instantly, otherwise account waits for
+    # owner approval in the app (Settings -> Pending accounts).
+    registration_mode: str = ""
+    invite_code: str = ""
+    owner_username: str = "yasir"
+    # HTTPS: set when Caddy/reverse proxy serves the app, e.g.
+    # PUBLIC_BASE_URL=https://digitalyou.example.com (docs/HTTPS.md)
+    public_base_url: str = ""
+    # Auto-update check (app compares with its own version).
+    app_latest_version: str = "1.4.0"
+    app_download_url: str = "https://github.com/netflixbaba57-hub/digital-you/actions"
+    app_update_notes: str = "Fast chat, call mode, vault, expenses, admin, Ollama owner-only."
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
     owner_name: str = "Yasir"  # app owner (nickname loly)
@@ -22,6 +37,10 @@ class Settings(BaseSettings):
     # Piper voice model (.onnx filename under storage/voices/, or full path).
     voice_stt_model: str = "tiny"
     voice_tts_model: str = "en_US-lessac-medium.onnx"
+    # Urdu Piper voice (ur_PK-fasih-medium, MIT, rhasspy/piper-voices).
+    # Download: python scripts/download_urdu_voice.py
+    voice_tts_model_ur: str = "ur_PK-fasih-medium.onnx"
+    voice_language: str = "auto"  # auto | en | ur
     # Relative to storage_dir, or an absolute path.
     voice_upload_dir: str = "uploads"
     voice_max_upload_mb: int = 25

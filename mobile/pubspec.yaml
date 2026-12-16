@@ -1,7 +1,7 @@
 name: digital_you
 description: "Digital You — standalone, self-hosted personal AI (Phase 11 — final deployment)."
 publish_to: "none"
-version: 1.3.2+7
+version: 1.4.0+9
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -33,6 +33,10 @@ dependencies:
   gal: ^3.0.1
   file_picker: ^13.6.3
   url_launcher: ^6.3.1
+  flutter_local_notifications: ^23.2.0
+  timezone: ^0.11.2
+  encrypt: ^5.0.3
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:

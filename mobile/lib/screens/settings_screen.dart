@@ -9,6 +9,7 @@ import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../services/server_manager.dart';
 import '../widgets/server_picker.dart';
+import '../widgets/settings_extras.dart';
 
 /// Settings — backend URL, security notes. Biometrics / encryption: Phase 10.
 class SettingsScreen extends StatefulWidget {
@@ -331,6 +332,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onPressed: _eraseData,
             child: const Text('Erase all my data…', style: TextStyle(color: Colors.red)),
           ),
+          const SettingsExtras(),
           const Divider(height: 32),
           ListTile(
             leading: const Icon(Icons.logout),
@@ -344,7 +346,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('About'),
-            subtitle: Text('Digital You v1.3.1 — voice chat, quick actions, video learning. Your data stays on your own server.'),
+            subtitle: Text('Digital You v1.3.3 — fast chat, reminders, family mode, offline pack. Your data stays on your own server.'),
           ),
         ],
       ),

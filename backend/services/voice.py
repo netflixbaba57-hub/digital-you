@@ -51,10 +51,10 @@ def ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
-def _resolve_tts_model_path() -> Path | None:
+def _resolve_tts_model_path(model: str | None = None) -> Path | None:
     """Piper voice model (.onnx). Accepts an absolute path, or a filename
     under <storage>/voices/ (the documented place to put voice models)."""
-    raw = (settings.voice_tts_model or "").strip()
+    raw = (model or settings.voice_tts_model or "").strip()
     if not raw:
         return None
     p = Path(raw)
@@ -82,11 +82,14 @@ def voice_status() -> dict:
         "tts_engine": "piper" if PIPER_AVAILABLE else None,
         "tts_model": str(tts_path) if tts_path else settings.voice_tts_model,
         "ffmpeg_available": ffmpeg_available(),
-        "wake_word_supported": False,
-        "wake_word_note": (
-            "openWakeWord is Phase 3 optional and is NOT bundled: wake-word "
-            "detection needs an on-device model and is not available in this build."
-        ),
+        "wake_word_supported": True,
+        "wake_word_note": "foreground keyword check; true always-on needs a custom openWakeWord model — not bundled",
+        "wake_word_mode": "foreground keyword check (tap wake button, say "
+                          "'Hey Digital You'); true always-on needs a custom "
+                          "openWakeWord model trained for this phrase — not bundled",
+        "tts_urdu_available": _resolve_tts_model_path(settings.voice_tts_model_ur) is not None,
+        "tts_urdu_model": settings.voice_tts_model_ur,
+        "voice_language": settings.voice_language,
     }
 
 
@@ -234,7 +237,38 @@ def tts_text(text: str, max_chars: int = 600) -> str:
     return out or clean[:max_chars]
 
 
-def speak_text(text: str) -> tuple[bytes | None, str | None]:
+_ROMAN_URDU_HINTS = {"hai", "hain", "nahi", "karo", "kar", "mujhe", "mera",
+                     "meri", "kya", "kaise", "batao", "chahiye", "theek",
+                     "aap", "tum", "yeh", "woh", "aur", "bhi", "kal", "aaj"}
+_PRONOUNCE = {"hai": "hay", "hain": "hain", "nahi": "nahee", "kya": "kyaa",
+              "mujhe": "mujhay", "chahiye": "chaahiye", "theek": "theek",
+              "batao": "bataao", "kaise": "kaisay", "aap": "aap"}
+
+
+def detect_speech_language(text: str) -> str:
+    """'ur' for Urdu script or Roman Urdu, else 'en'."""
+    if any("\u0600" <= ch <= "\u06ff" for ch in text or ""):
+        return "ur"
+    words = {w.strip(".,!?").lower() for w in (text or "").split()}
+    return "ur" if len(words & _ROMAN_URDU_HINTS) >= 2 else "en"
+
+
+def normalize_roman_urdu(text: str) -> str:
+    """Pronunciation help so the English Piper voice reads Roman Urdu
+    closer to correct when no Urdu voice is installed."""
+    return " ".join(_PRONOUNCE.get(w.lower(), w) for w in (text or "").split())
+
+
+WAKE_PHRASES = ("hey digital you", "hi digital you", "hello digital you",
+                "digital you", "hey digital", "suno digital you")
+
+
+def is_wake_phrase(transcript: str) -> bool:
+    low = " ".join((transcript or "").lower().strip(" .!?").split())
+    return any(p in low for p in WAKE_PHRASES)
+
+
+def speak_text(text: str, lang: str | None = None) -> tuple[bytes | None, str | None]:
     """Synthesise ``text`` to WAV bytes with Piper. Returns (wav_bytes, None)
     on success or (None, reason) when TTS is unavailable."""
     if not PIPER_AVAILABLE:
@@ -243,7 +277,16 @@ def speak_text(text: str) -> tuple[bytes | None, str | None]:
             "Install it with: pip install -r backend/requirements-voice.txt "
             "and restart the backend."
         )
-    model_path = _resolve_tts_model_path()
+    want = lang or settings.voice_language
+    if want == "auto":
+        want = detect_speech_language(text)
+    model_path = None
+    if want == "ur":
+        model_path = _resolve_tts_model_path(settings.voice_tts_model_ur)
+        if model_path is None:
+            text = normalize_roman_urdu(text)  # English voice fallback
+    if model_path is None:
+        model_path = _resolve_tts_model_path()
     if model_path is None:
         return None, (
             "text-to-speech is not available: no Piper voice model installed. "

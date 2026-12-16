@@ -7,6 +7,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'api_service.dart';
 import 'server_manager.dart';
 
@@ -159,7 +161,12 @@ class VoiceService {
         .post(
           _uri('/api/voice/speak'),
           headers: <String, String>{'Content-Type': 'application/json', if (ApiService.authToken != null) 'Authorization': 'Bearer ${ApiService.authToken}'},
-          body: jsonEncode(<String, String>{'text': text}),
+          body: jsonEncode(<String, String>{
+            'text': text,
+            'lang': (await SharedPreferences.getInstance())
+                    .getString('voice_language') ??
+                'auto',
+          }),
         )
         .timeout(const Duration(seconds: 60));
     if (r.statusCode == 503) {
@@ -217,6 +224,39 @@ class VoiceService {
     _speaking = true;
     _player.onPlayerComplete.first.then((_) { _speaking = false; });
     await _player.play(DeviceFileSource(file.path));
+  }
+
+  /// Foreground wake word: record ~3 seconds, ask the backend if
+  /// "Hey Digital You" was said. True always-on listening needs a
+  /// custom openWakeWord model (not bundled) — this is honest
+  /// push-to-listen keyword spotting while the app is open.
+  Future<bool> listenForWakeWord() async {
+    if (!await startRecording()) return false;
+    await Future<void>.delayed(const Duration(seconds: 3));
+    _recording = false;
+    final String? path = await _recorder.stop();
+    if (path == null) return false;
+    try {
+      final http.MultipartRequest req =
+          http.MultipartRequest('POST', _uri('/api/voice/wake-check'))
+            ..files.add(await http.MultipartFile.fromPath('audio', path));
+      if (ApiService.authToken != null) {
+        req.headers['Authorization'] = 'Bearer ${ApiService.authToken}';
+      }
+      final http.StreamedResponse streamed =
+          await req.send().timeout(const Duration(seconds: 60));
+      final http.Response r = await http.Response.fromStream(streamed);
+      if (r.statusCode != 200) return false;
+      final Map<String, dynamic> body =
+          jsonDecode(r.body) as Map<String, dynamic>;
+      return body['detected'] as bool? ?? false;
+    } catch (_) {
+      return false;
+    } finally {
+      try {
+        await File(path).delete();
+      } catch (_) {}
+    }
   }
 
   Future<void> stopSpeaking() async {

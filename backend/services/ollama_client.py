@@ -23,6 +23,9 @@ default trust_env=True because they genuinely need the egress proxy.
 
 from __future__ import annotations
 
+import json
+import time
+
 import httpx
 
 from core.config import settings
@@ -40,14 +43,71 @@ class OllamaClient:
         self.base_url = (base_url or settings.ollama_url).rstrip("/")
         self.model = model or settings.ollama_model
         self.timeout = timeout if timeout is not None else settings.chat_timeout_seconds
+        self._reachable_cache: tuple[float, bool] = (0.0, False)
 
     def is_reachable(self, timeout: float = 2.0) -> bool:
-        """True if Ollama answers /api/tags within ``timeout`` seconds."""
+        """True if Ollama answers /api/tags. Cached 5s so every chat
+        does not pay a round trip before generation starts."""
+        now = time.time()
+        ts, ok = self._reachable_cache
+        if now - ts < 5.0:
+            return ok
         try:
             resp = httpx.get(f"{self.base_url}/api/tags", timeout=timeout, trust_env=False)
-            return resp.status_code == 200
+            ok = resp.status_code == 200
+        except Exception:
+            ok = False
+        self._reachable_cache = (now, ok)
+        return ok
+
+    @staticmethod
+    def _options(num_predict: int | None = None) -> dict:
+        # Tuned for a small local model on modest hardware: bounded
+        # output, small context (faster prefill), steady temperature.
+        return {"num_predict": num_predict or 512, "temperature": 0.4,
+                "top_p": 0.9, "repeat_penalty": 1.1, "num_ctx": 2048}
+
+    def warm_up(self) -> bool:
+        """Preload the model into RAM (keep_alive 30m) so the first
+        real question does not pay the model-load time."""
+        try:
+            resp = httpx.post(f"{self.base_url}/api/generate", timeout=120,
+                              trust_env=False,
+                              json={"model": self.model, "prompt": "",
+                                    "stream": False, "keep_alive": "30m"})
+            ok = resp.status_code == 200
+            self._reachable_cache = (time.time(), ok)
+            return ok
         except Exception:
             return False
+
+    def chat_stream(self, messages: list[dict], model: str | None = None,
+                    num_predict: int | None = None):
+        """Yield reply tokens as Ollama generates them (first token
+        fast). Yields nothing on error — caller falls back."""
+        try:
+            with httpx.stream(
+                    "POST", f"{self.base_url}/api/chat",
+                    json={"model": model or self.model, "messages": messages,
+                          "stream": True, "keep_alive": "30m",
+                          "options": self._options(num_predict)},
+                    timeout=self.timeout, trust_env=False) as resp:
+                if resp.status_code != 200:
+                    return
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    try:
+                        data = json.loads(line)
+                    except Exception:
+                        continue
+                    token = str(data.get("message", {}).get("content", ""))
+                    if token:
+                        yield token
+                    if data.get("done"):
+                        break
+        except Exception:
+            return
 
     def list_models(self) -> list[str]:
         """Names of models pulled in Ollama, e.g. ['llama3.1:8b']; [] if down."""
@@ -67,8 +127,8 @@ class OllamaClient:
                 json={
                     "model": model or self.model,
                     "messages": messages,
-                    "stream": False,
-                    **({"options": {"num_predict": num_predict, "temperature": 0.4}} if num_predict else {}),
+                    "stream": False, "keep_alive": "30m",
+                    "options": self._options(num_predict),
                 },
                 timeout=self.timeout,
                 trust_env=False,

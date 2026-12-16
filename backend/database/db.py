@@ -195,6 +195,49 @@ def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        for ddl in (
+            """CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, amount REAL NOT NULL,
+                category TEXT NOT NULL DEFAULT 'general', note TEXT DEFAULT '',
+                spent_at TEXT NOT NULL, user_id INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            """CREATE TABLE IF NOT EXISTS user_settings (
+                user_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT DEFAULT '',
+                PRIMARY KEY (user_id, key))""",
+            """CREATE TABLE IF NOT EXISTS meetings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT DEFAULT 'Meeting',
+                transcript TEXT DEFAULT '', summary TEXT DEFAULT '',
+                action_items TEXT DEFAULT '[]', user_id INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            """CREATE TABLE IF NOT EXISTS appointments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                starts_at TEXT NOT NULL, note TEXT DEFAULT '',
+                user_id INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            """CREATE TABLE IF NOT EXISTS customers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                phone TEXT DEFAULT '', balance REAL NOT NULL DEFAULT 0,
+                notes TEXT DEFAULT '', user_id INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            """CREATE TABLE IF NOT EXISTS customer_orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL,
+                item TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pending',
+                user_id INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            """CREATE TABLE IF NOT EXISTS inventory (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL,
+                quantity REAL NOT NULL DEFAULT 0, unit TEXT DEFAULT 'pcs',
+                low_at REAL NOT NULL DEFAULT 5,
+                user_id INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+        ):
+            conn.execute(ddl)
+        ucols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "role" not in ucols:
+            conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
+        if "status" not in ucols:
+            conn.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'")
         for table in ("memories", "personality_samples", "videos",
                       "documents", "task_runs", "scheduled_reminders"):
             tcols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}

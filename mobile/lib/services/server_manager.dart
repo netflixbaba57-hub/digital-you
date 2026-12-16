@@ -69,6 +69,23 @@ class ServerManager {
 
   static bool isValidUrl(String raw) => normalizeUrl(raw).isNotEmpty;
 
+  /// True for plain http:// on a public address (not LAN/localhost):
+  /// password/tokens travel unencrypted until HTTPS is enabled.
+  static bool isCleartextPublic(String raw) {
+    final String url = normalizeUrl(raw);
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'http') return false;
+    final String host = uri.host;
+    if (host == 'localhost' || host.startsWith('192.168.') ||
+        host.startsWith('10.') || host.startsWith('172.16.') ||
+        host.startsWith('172.17.') || host.startsWith('172.18.') ||
+        host.startsWith('172.19.') || host.startsWith('172.2') ||
+        host.startsWith('172.30.') || host.startsWith('172.31.')) {
+      return false;
+    }
+    return true;
+  }
+
   static Future<void> load() async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();

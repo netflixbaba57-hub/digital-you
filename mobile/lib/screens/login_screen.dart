@@ -20,6 +20,7 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _username = TextEditingController();
+  final TextEditingController _invite = TextEditingController();
   final TextEditingController _password = TextEditingController();
   String _connNote = '';
   bool _registerMode = false;
@@ -30,6 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     _username.dispose();
+    _invite.dispose();
     _password.dispose();
     super.dispose();
   }
@@ -57,7 +59,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
     final ApiService api = ApiService();
     final String? error = _registerMode
-        ? await api.register(username, password)
+        ? await api.register(username, password, inviteCode: _invite.text.trim())
         : await api.login(username, password);
     if (!mounted) return;
     setState(() => _busy = false);
@@ -106,6 +108,17 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               if (_connNote.isNotEmpty)
                 Text(_connNote, textAlign: TextAlign.center),
+              if (ServerManager.isCleartextPublic(ServerManager.selected.url))
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Warning: this server uses plain http (no HTTPS yet). '
+                    'On mobile data your password is not encrypted. '
+                    'Use home Wi-Fi, or add the https server when ready.',
+                    style: TextStyle(color: Colors.orange),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
               const SizedBox(height: 12),
               TextField(
                 controller: _username,
@@ -130,6 +143,17 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 onSubmitted: (_) => _busy ? null : _submit(),
               ),
+              if (_registerMode) ...<Widget>[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _invite,
+                  decoration: const InputDecoration(
+                    labelText: 'Invite code (if the owner gave you one)',
+                    helperText: 'No code? Your account will wait for owner approval.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
               if (_error.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 12),
                 Text(_error,
@@ -155,7 +179,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         }),
                 child: Text(_registerMode
                     ? 'Already have an account? Log in'
-                    : 'Naya user ho? Create account'),
+                    : 'New user? Create account'),
               ),
             ],
           ),
