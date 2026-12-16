@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/brain_screen.dart';
 import 'screens/conversation_screen.dart';
+import 'screens/dictionary_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/integrations_screen.dart';
 import 'screens/login_screen.dart';
@@ -157,6 +158,7 @@ class _MainShellState extends State<MainShell> {
         const ToolsScreen(),
         const BrainScreen(),
         const ResearchScreen(),
+        const DictionaryScreen(),
         SettingsScreen(onLoggedOut: widget.onLoggedOut),
       ];
 
@@ -177,6 +179,7 @@ class _MainShellState extends State<MainShell> {
           NavigationDestination(icon: Icon(Icons.build_outlined), selectedIcon: Icon(Icons.build), label: 'Tools'),
           NavigationDestination(icon: Icon(Icons.psychology_outlined), selectedIcon: Icon(Icons.psychology), label: 'Brain'),
           NavigationDestination(icon: Icon(Icons.article_outlined), selectedIcon: Icon(Icons.article), label: 'Research'),
+          NavigationDestination(icon: Icon(Icons.menu_book_outlined), selectedIcon: Icon(Icons.menu_book), label: 'Dictionary'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
         ],
       ),

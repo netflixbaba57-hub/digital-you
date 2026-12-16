@@ -7,6 +7,7 @@
 - Owner profile: Yasir (nickname loly). Strict per-user isolation tested (history/memory/chat/attachments/videos); only shared corpus is common.
 - App UI: all Roman Urdu removed, simple easy English everywhere (corpus answers unchanged).
 - Research: internet permission module — free Wikipedia + DuckDuckGo search, cited research paper (abstract/findings/comparison/conclusion/sources with accessed date), saved per-user markdown+HTML, Research tab + chat trigger "research: topic", share paper. Only fetched URLs cited; internet failure stated honestly.
+- Dictionary: offline Urdu-English seed list (272 common words) + WordNet offline when installed (corpus/setup_dictionary.py, open license) + free online fallback dictionaryapi.dev/Wiktionary (CC BY-SA) with DB cache; Dictionary tab + chat "meaning of X"; research findings saved to the user's memory with citations for later recall. Full commercial dictionaries are copyrighted/huge and are not bundled.
 - App version 1.3.1+6.
 
 ## Corpus 100k + training prep (2026-12-16)

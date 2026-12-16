@@ -629,6 +629,12 @@ class ApiService {
     }
   }
 
+  Future<Map<String, dynamic>> dictionary(String word) async {
+    final http.Response r = await http.get(_uri('/api/dictionary/${Uri.encodeComponent(word)}'), headers: _authHeaders).timeout(const Duration(seconds: 30));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
   Future<Map<String, dynamic>> research(String topic, String depth) async {
     final http.Response r = await http.post(_uri('/api/research'), headers: _headers,
         body: jsonEncode(<String, String>{'topic': topic, 'depth': depth}))

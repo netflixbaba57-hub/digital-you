@@ -182,3 +182,26 @@ def test_research_saved_to_memory_recall(monkeypatch):
     # later question recalls from memory with source
     mem = c.get("/api/memory", params={"q": "zqx widgets queue speed"}).json()["memories"]
     assert any("forty percent" in m["content"] and "research:" in (m.get("source") or "") for m in mem), mem
+
+def test_dictionary_offline_and_cache(monkeypatch):
+    import services.dictionary as ds
+    monkeypatch.setattr(ds, "_online", lambda w: {
+        "meanings": [{"part_of_speech": "noun", "definition": "A group of connected computers."}],
+        "synonyms": ["system"], "antonyms": [], "examples": ["The office network is fast."],
+        "source": "mock-online"})
+    monkeypatch.setattr(ds, "_wordnet", lambda w: None)
+    c = TestClient(app)
+    r = c.get("/api/dictionary/network")
+    assert r.status_code == 200, r.text
+    b = r.json()
+    assert b["urdu_meaning"] == "network" or b["meanings"]
+    assert b["meanings"][0]["definition"]
+    r2 = c.get("/api/dictionary/network")
+    assert r2.json().get("cached") is True
+    # chat trigger
+    chat = c.post("/api/chat", json={"message": "meaning of network"})
+    assert chat.json()["source"] == "dictionary"
+    assert "network" in chat.json()["reply"].lower()
+    # urdu reverse
+    rev = c.get("/api/dictionary/kitab")
+    assert rev.json()["english_meaning"] == "book"

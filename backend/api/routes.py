@@ -165,6 +165,7 @@ from services.voice import ALLOWED_EXTENSIONS, speak_text, transcribe_file, voic
 from services import conversation as conv_svc
 from services import brain_profile as brain_svc
 from services import research as research_svc
+from services import dictionary as dict_svc
 
 router = APIRouter()
 
@@ -391,6 +392,16 @@ def chat(req: ChatRequest) -> ChatResponse:
     # Image / flowchart requests are drawn locally and returned inside
     # the chat reply so the app shows the picture in the conversation.
     low = req.message.lower().strip()
+    import re as _re
+    _dm = _re.match(r"(?:meaning of|define|what does)\s+([a-zA-Z-]+)", low) or \
+        _re.match(r"([a-zA-Z-]+)\s+(?:ka matlab|meaning)$", low)
+    if _dm:
+        entry = dict_svc.lookup(_dm.group(1))
+        reply = dict_svc.format_answer(entry)
+        conv_svc.save_turn("user", req.message)
+        conv_svc.save_turn("assistant", reply)
+        return ChatResponse(reply=reply, source="dictionary", model="dictionary",
+                            intent="dictionary", tool="dictionary", confidence=1.0)
     if low.startswith(("research:", "research karo", "research paper", "research on")):
         topic = req.message.split(":", 1)[-1].strip() if ":" in req.message else req.message
         topic = topic.replace("research paper banao", "").replace("research karo", "").strip() or req.message
@@ -510,6 +521,11 @@ def research_paper(paper_id: int) -> dict:
     if paper is None:
         raise HTTPException(status_code=404, detail="Paper not found.")
     return paper
+
+
+@router.get("/dictionary/{word}")
+def dictionary_lookup(word: str, lang: str = "en") -> dict:
+    return dict_svc.lookup(word, lang=lang)
 
 
 @router.get("/chat/history")
