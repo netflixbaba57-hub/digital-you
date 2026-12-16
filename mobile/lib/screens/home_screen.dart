@@ -1,6 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
+import 'brain_screen.dart';
+import 'conversation_screen.dart';
+import 'integrations_screen.dart';
+import 'memory_screen.dart';
+import 'tools_screen.dart';
+import 'video_screen.dart';
 import '../services/voice_service.dart';
 import '../widgets/mic_button.dart';
 
@@ -40,6 +46,26 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _voice.dispose();
     super.dispose();
+  }
+
+  /// Quick actions navigate by themselves when no shell callback is
+  /// given (previously they silently did nothing standalone).
+  void _go(int index) {
+    if (widget.onNavigate != null) {
+      widget.onNavigate!(index);
+      return;
+    }
+    final Widget page = switch (index) {
+      1 => const ConversationScreen(),
+      2 => const MemoryScreen(),
+      3 => const VideoScreen(),
+      4 => const IntegrationsScreen(),
+      6 => const ToolsScreen(),
+      7 => const BrainScreen(),
+      _ => const ConversationScreen(),
+    };
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
   Future<void> _checkStatus() async {
@@ -249,12 +275,12 @@ class _HomeScreenState extends State<HomeScreen> {
               spacing: 8,
               runSpacing: 8,
               children: <Widget>[
-                ActionChip(label: const Text('Ask something'), avatar: const Icon(Icons.chat, size: 18), onPressed: () => widget.onNavigate?.call(1)),
-                ActionChip(label: const Text('Teach me'), avatar: const Icon(Icons.school, size: 18), onPressed: () => widget.onNavigate?.call(2)),
-                ActionChip(label: const Text('Learn a video'), avatar: const Icon(Icons.video_call, size: 18), onPressed: () => widget.onNavigate?.call(3)),
-                ActionChip(label: const Text('Link your apps'), avatar: const Icon(Icons.hub, size: 18), onPressed: () => widget.onNavigate?.call(4)),
-                ActionChip(label: const Text('My Brain'), avatar: const Icon(Icons.psychology, size: 18), onPressed: () => widget.onNavigate?.call(7)),
-                ActionChip(label: const Text('Server tools'), avatar: const Icon(Icons.build, size: 18), onPressed: () => widget.onNavigate?.call(6)),
+                ActionChip(label: const Text('Ask something'), avatar: const Icon(Icons.chat, size: 18), onPressed: () => _go(1)),
+                ActionChip(label: const Text('Teach me'), avatar: const Icon(Icons.school, size: 18), onPressed: () => _go(2)),
+                ActionChip(label: const Text('Learn a video'), avatar: const Icon(Icons.video_call, size: 18), onPressed: () => _go(3)),
+                ActionChip(label: const Text('Link your apps'), avatar: const Icon(Icons.hub, size: 18), onPressed: () => _go(4)),
+                ActionChip(label: const Text('My Brain'), avatar: const Icon(Icons.psychology, size: 18), onPressed: () => _go(7)),
+                ActionChip(label: const Text('Server tools'), avatar: const Icon(Icons.build, size: 18), onPressed: () => _go(6)),
               ],
             ),
             const SizedBox(height: 24),

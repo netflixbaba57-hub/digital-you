@@ -104,9 +104,15 @@ def test_configured_flag_follows_env(monkeypatch):
     monkeypatch.setattr(settings, "whatsapp_phone_number_id", "12345")
     r = client.get("/api/integrations")
     by_id = {i["platform"]: i for i in r.json()["integrations"]}
-    assert by_id["telegram"]["configured"] is True
-    assert by_id["whatsapp"]["configured"] is True
+    # "configured" = this user saved their own key; a server .env key
+    # is labelled separately and must not look like a linked account.
+    assert by_id["telegram"]["configured"] is False
+    assert by_id["telegram"]["env_configured"] is True
+    assert by_id["telegram"]["source"] == "server settings (.env)"
+    assert by_id["whatsapp"]["configured"] is False
+    assert by_id["whatsapp"]["env_configured"] is True
     assert by_id["gmail"]["configured"] is False
+    assert by_id["gmail"]["env_configured"] is False
     assert by_id["messenger"]["configured"] is False
     assert by_id["instagram"]["configured"] is False
 

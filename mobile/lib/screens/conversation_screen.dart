@@ -72,17 +72,38 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+  String get _historyCacheKey =>
+      'chat_history_${ApiService.authUsername ?? 'user'}_'
+      '${widget.conversationId ?? 'latest'}';
+
   Future<void> _loadHistory() async {
+    // Instant: show the cached copy first (no blank wait), then
+    // refresh from the server and update the cache.
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? cached = prefs.getString(_historyCacheKey);
+      if (cached != null && mounted && _messages.isEmpty) {
+        final List<dynamic> list = jsonDecode(cached) as List<dynamic>;
+        setState(() => _messages.addAll(list.map((dynamic t) => ChatMessage(
+              text: (t as Map)['content']?.toString() ?? '',
+              isUser: t['role'] == 'user'))));
+        _scrollToBottom();
+      }
+    } catch (_) {}
     try {
       final List<Map<String, String>> history = await _api.chatHistory(conversationId: widget.conversationId);
-      if (!mounted || history.isEmpty) return;
+      if (!mounted) return;
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_historyCacheKey, jsonEncode(history));
+      if (history.isEmpty) return;
       setState(() {
         _messages.clear();
         _messages.addAll(history.map((Map<String, String> t) => ChatMessage(
               text: t['content'] ?? '', isUser: t['role'] == 'user')));
       });
+      _scrollToBottom();
     } catch (_) {
-      // Offline: start fresh, server history loads next time.
+      // Offline: cached copy (if any) stays on screen.
     }
   }
 
@@ -247,6 +268,74 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+
+  /// Gemini-style "+" menu: everything that used to crowd the input
+  /// pill (camera, wake word) plus voice-reply and clear-chat, which
+  /// were unreachable when embedded in the chat-first shell.
+  Future<void> _showAttachMenu() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+          ListTile(
+            leading: const Icon(Icons.attach_file),
+            title: const Text('Attach a file'),
+            subtitle: const Text('Image, PDF, doc, sheet, text, zip...'),
+            onTap: () { Navigator.of(ctx).pop(); _attach(); },
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo_camera_outlined),
+            title: const Text('Ask about a photo'),
+            subtitle: const Text('Take a photo or choose from gallery'),
+            onTap: () { Navigator.of(ctx).pop(); _photoQuestion(); },
+          ),
+          if (_wakeEnabled)
+            ListTile(
+              leading: const Icon(Icons.hearing_outlined),
+              title: const Text('Wake word'),
+              subtitle: const Text('Say: Hey Digital You'),
+              onTap: () { Navigator.of(ctx).pop(); _wakePressed(); },
+            ),
+          SwitchListTile(
+            secondary: const Icon(Icons.volume_up_outlined),
+            title: const Text('Voice reply'),
+            subtitle: const Text('Speak the answer to voice messages'),
+            value: _voiceReply,
+            onChanged: (bool v) async {
+              Navigator.of(ctx).pop();
+              setState(() => _voiceReply = v);
+              final SharedPreferences prefs =
+                  await SharedPreferences.getInstance();
+              await prefs.setBool('voice_reply', v);
+              if (!v) await _voice.stopSpeaking();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_sweep_outlined),
+            title: const Text('Clear chat history'),
+            subtitle: const Text('Memories stay'),
+            onTap: () async {
+              Navigator.of(ctx).pop();
+              try {
+                await _api.clearChatHistory(
+                    conversationId: widget.conversationId);
+                if (mounted) setState(() => _messages.clear());
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Could not clear chat: $e')));
+                }
+              }
+            },
+          ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   Future<void> _attach() async {
     final PlatformFile? f = await FilePicker.pickFile(
       type: FileType.any, // har tarah ki file: image/pdf/doc/xls/txt/zip...
@@ -386,7 +475,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
             colors: <Color>[Color(0xFF4285F4), Color(0xFF9B72CB), Color(0xFFD96570)],
           ).createShader(bounds),
           child: Text('Hello, ${ApiService.greetingName}',
-              style: TextStyle(
+              style: const TextStyle(
                   fontSize: 40, fontWeight: FontWeight.w500, color: Colors.white)),
         ),
         const SizedBox(height: 8),
@@ -523,7 +612,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                     IconButton(
                                       icon: const Icon(Icons.thumb_up_outlined, size: 16),
                                       tooltip: 'Good answer',
-                                      onPressed: () => _api.brainFeedback(m.text, 1),
+                                      onPressed: () async {
+                                        try {
+                                          await _api.brainFeedback(m.text, 1);
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                                const SnackBar(content: Text('Thanks — noted as a good answer.')));
+                                          }
+                                        } catch (e) {
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(content: Text('Could not save feedback: $e')));
+                                          }
+                                        }
+                                      },
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.thumb_down_outlined, size: 16),
@@ -541,8 +643,9 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                             ],
                                           ),
                                         );
+                                        if (correction == null) return; // cancelled: send nothing
                                         await _api.brainFeedback(m.text, -1, correction: correction);
-                                        if (mounted) {
+                                        if (context.mounted) {
                                           ScaffoldMessenger.of(context).showSnackBar(
                                               const SnackBar(content: Text('Thank you. I will remember this.')));
                                         }
@@ -568,7 +671,9 @@ class _ConversationScreenState extends State<ConversationScreen> {
           if (_sending) const LinearProgressIndicator(),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-            child: Row(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
               children: <Widget>[
                 ChoiceChip(
                   label: const Text('Chat'),
@@ -583,13 +688,15 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 ),
                 const SizedBox(width: 8),
                 if (_taskMode)
-                  const Expanded(
+                  const SizedBox(
+                    width: 220,
                     child: Text(
                       'One instruction, several steps — e.g. find a video, explain it, compare with your notes, draft a message.',
                       style: TextStyle(fontSize: 12),
                     ),
                   ),
               ],
+              ),
             ),
           ),
           if (_voiceStage.isNotEmpty && !_recording)
@@ -645,43 +752,50 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 borderRadius: BorderRadius.circular(32),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              // Gemini-style pill: attach (+) left, text field, mic,
+              // send right. Every button is a fixed 40dp box in its
+              // own slot, so mic and send can never overlap — not at
+              // 320dp width and not when the field grows multiline
+              // (buttons stay pinned to the bottom edge).
               child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
-                IconButton(
-                  icon: const Icon(Icons.add),
-                  onPressed: (_sending || _uploading) ? null : _attach,
-                  tooltip: 'Attach a file (image/pdf/doc/xls/txt/zip...)',
-                ),
-                IconButton(
-                  icon: const Icon(Icons.photo_camera_outlined),
-                  onPressed: _sending ? null : _photoQuestion,
-                  tooltip: 'Ask about a photo',
-                ),
-                if (_wakeEnabled)
-                  IconButton(
-                    icon: const Icon(Icons.hearing_outlined),
-                    onPressed: _sending ? null : _wakePressed,
-                    tooltip: 'Wake word: Hey Digital You',
-                  ),
-                IconButton(
-                  icon: Icon(_recording ? Icons.mic : Icons.mic_none, color: _recording ? Colors.red : null),
-                  onPressed: (_sending && !_voice.isSpeaking && _speakingIndex < 0) ? null : _onMicPressed,
-                  tooltip: 'Tap to talk',
+                _PillButton(
+                  key: const ValueKey<String>('chat-attach'),
+                  icon: Icons.add,
+                  tooltip: 'Attach, photo, wake word and more',
+                  onPressed: (_sending || _uploading) ? null : _showAttachMenu,
                 ),
                 Expanded(
                   child: TextField(
+                    key: const ValueKey<String>('chat-input'),
                     controller: _controller,
                     decoration: const InputDecoration(
                       hintText: 'Ask Digital You…',
                       border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                     ),
                     maxLines: 5,
                     minLines: 1,
                     onSubmitted: (_) => _send(),
                   ),
                 ),
-                const SizedBox(width: 8),
-                IconButton.filled(icon: const Icon(Icons.arrow_upward), onPressed: _sending ? null : () => _send()),
+                _PillButton(
+                  key: const ValueKey<String>('chat-mic'),
+                  icon: _recording ? Icons.mic : Icons.mic_none,
+                  color: _recording ? Colors.red : null,
+                  tooltip: 'Tap to talk',
+                  onPressed: (_sending && !_voice.isSpeaking && _speakingIndex < 0) ? null : _onMicPressed,
+                ),
+                const SizedBox(width: 4),
+                _PillButton(
+                  key: const ValueKey<String>('chat-send'),
+                  icon: Icons.arrow_upward,
+                  tooltip: 'Send',
+                  filled: true,
+                  onPressed: _sending ? null : () => _send(),
+                ),
               ],
               ),
             ),
@@ -692,6 +806,43 @@ class _ConversationScreenState extends State<ConversationScreen> {
   }
 }
 
+
+/// One fixed 40x40dp slot in the input pill.
+class _PillButton extends StatelessWidget {
+  const _PillButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.color,
+    this.filled = false,
+  });
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final Color? color;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget button = filled
+        ? IconButton.filled(
+            icon: Icon(icon, size: 20),
+            tooltip: tooltip,
+            onPressed: onPressed,
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            padding: EdgeInsets.zero,
+          )
+        : IconButton(
+            icon: Icon(icon, size: 22, color: color),
+            tooltip: tooltip,
+            onPressed: onPressed,
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            padding: EdgeInsets.zero,
+          );
+    return SizedBox(width: 40, height: 40, child: button);
+  }
+}
 
 /// Three animated dots shown while waiting for the first token.
 class _TypingDots extends StatefulWidget {

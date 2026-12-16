@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/memory_item.dart';
 import '../services/api_service.dart';
+import '../widgets/skeleton.dart';
 
 /// Memory screen — Phase 5: permanent memory.
 /// Category filter chips, semantic search box, add (with category +
@@ -66,7 +67,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
 
   Future<void> _add() async {
     final text = _addController.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Write something first, then tap +.')));
+      return;
+    }
     _addController.clear();
     final source = _sourceController.text.trim();
     _sourceController.clear();
@@ -156,6 +161,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     : null,
               ),
               onSubmitted: (_) => _load(),
+              onChanged: (_) => setState(() {}), // show/hide clear (x)
             ),
           ),
           SingleChildScrollView(
@@ -211,7 +217,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
           if (searching) const SizedBox(height: 4),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const SkeletonList()
                 : _items.isEmpty
                     ? const Center(child: Text('Nothing remembered yet. Teach me something above.'))
                     : ListView.builder(
@@ -234,9 +240,29 @@ class _MemoryScreenState extends State<MemoryScreen> {
                                 IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => _edit(item)),
                                 IconButton(
                                   icon: const Icon(Icons.delete_outline),
+                                  tooltip: 'Delete memory',
                                   onPressed: () async {
-                                    await _api.deleteMemory(item.id);
-                                    await _load();
+                                    final bool? yes = await showDialog<bool>(
+                                      context: context,
+                                      builder: (BuildContext ctx) => AlertDialog(
+                                        title: const Text('Delete this memory?'),
+                                        content: Text(item.content, maxLines: 3, overflow: TextOverflow.ellipsis),
+                                        actions: <Widget>[
+                                          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                                          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+                                        ],
+                                      ),
+                                    );
+                                    if (yes != true) return;
+                                    try {
+                                      await _api.deleteMemory(item.id);
+                                      await _load();
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('Could not delete: $e')));
+                                      }
+                                    }
                                   },
                                 ),
                               ],

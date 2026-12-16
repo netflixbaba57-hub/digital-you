@@ -88,6 +88,49 @@ class VoiceService {
   bool get isRecording => _recording;
   bool get isSpeaking => _speaking;
 
+  /// Live mic level (dBFS) while recording — drives silence
+  /// detection, barge-in and the call waveform.
+  Stream<double> get amplitudeDb => _recorder
+      .onAmplitudeChanged(const Duration(milliseconds: 120))
+      .map((Amplitude a) => a.current);
+
+  bool _speakerphone = true;
+  bool get speakerphone => _speakerphone;
+
+  /// Speakerphone on/off for call playback (Android audio context;
+  /// harmless no-op elsewhere). Default ON like a normal call.
+  Future<void> setSpeakerphone(bool on) async {
+    _speakerphone = on;
+    try {
+      await _player.setAudioContext(AudioContext(
+        android: AudioContextAndroid(
+          isSpeakerphoneOn: on,
+          audioMode: AndroidAudioMode.inCommunication,
+          contentType: AndroidContentType.speech,
+          usageType: AndroidUsageType.voiceCommunication,
+        ),
+        iOS: AudioContextIOS(
+          category: AVAudioSessionCategory.playAndRecord,
+          options: on
+              ? <AVAudioSessionOptions>{AVAudioSessionOptions.defaultToSpeaker}
+              : <AVAudioSessionOptions>{},
+        ),
+      ));
+    } catch (_) {
+      // Platform without audio-context support: keep default routing.
+    }
+  }
+
+  /// Discard the current recording without sending anything.
+  Future<void> cancelRecording() async {
+    if (!_recording) return;
+    _recording = false;
+    try {
+      final String? path = await _recorder.stop();
+      if (path != null) await File(path).delete();
+    } catch (_) {}
+  }
+
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
 
   Future<VoiceStatus> getStatus() async {
@@ -177,10 +220,11 @@ class VoiceService {
     final File file = File('${dir.path}/digital-you-reply.wav');
     await file.writeAsBytes(r.bodyBytes);
     _speaking = true;
+    final Future<void> done = _player.onPlayerComplete.first
+        .timeout(const Duration(minutes: 3), onTimeout: () {});
     await _player.play(DeviceFileSource(file.path));
-    _player.onPlayerComplete.first.then((_) {
-      _speaking = false;
-    });
+    await done;
+    _speaking = false;
   }
 
   /// Stop recording and do the whole voice chat in ONE round trip:
@@ -206,7 +250,7 @@ class VoiceService {
       if (r.statusCode == 503) throw VoiceUnavailableException(_detailFromBody(r.body));
       if (r.statusCode == 404) {
         // Old backend without /voice/chat: fall back to transcribe+chat.
-        throw VoiceUnavailableException('old-backend');
+        throw const VoiceUnavailableException('old-backend');
       }
       if (r.statusCode != 200) throw Exception(ApiService.friendlyHttpError(r));
       return jsonDecode(r.body) as Map<String, dynamic>;
@@ -215,15 +259,23 @@ class VoiceService {
     }
   }
 
-  /// Play WAV bytes (base64 from /voice/chat) immediately.
+  /// Play WAV bytes (base64 from /voice/chat) and complete only when
+  /// playback really finishes (or is stopped/interrupted) — callers
+  /// must not guess the duration. Natural pace: rate 1.0.
   Future<void> playWavBase64(String b64) async {
     if (_speaking) await stopSpeaking();
     final Directory dir = await getTemporaryDirectory();
     final File file = File('${dir.path}/digital-you-reply.wav');
     await file.writeAsBytes(base64Decode(b64));
     _speaking = true;
-    _player.onPlayerComplete.first.then((_) { _speaking = false; });
+    try {
+      await _player.setPlaybackRate(1.0);
+    } catch (_) {}
+    final Future<void> done = _player.onPlayerComplete.first
+        .timeout(const Duration(minutes: 3), onTimeout: () {});
     await _player.play(DeviceFileSource(file.path));
+    await done;
+    _speaking = false;
   }
 
   /// Foreground wake word: record ~3 seconds, ask the backend if

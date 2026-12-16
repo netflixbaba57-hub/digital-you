@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../services/api_service.dart';
+import '../widgets/skeleton.dart';
 
 /// Video learning — Phase 6.
 ///
@@ -145,7 +146,7 @@ class _VideoScreenState extends State<VideoScreen> {
             ),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const SkeletonList()
                 : _videos.isEmpty
                     ? const Center(
                         child: Padding(
@@ -176,9 +177,29 @@ class _VideoScreenState extends State<VideoScreen> {
                             subtitle: Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
                             trailing: IconButton(
                               icon: const Icon(Icons.delete_outline),
+                              tooltip: 'Delete video',
                               onPressed: () async {
-                                await _api.deleteVideo(video.id);
-                                await _load();
+                                final bool? yes = await showDialog<bool>(
+                                  context: context,
+                                  builder: (BuildContext ctx) => AlertDialog(
+                                    title: const Text('Delete this video?'),
+                                    content: Text('"${video.title}" and what was learned from it will be deleted.'),
+                                    actions: <Widget>[
+                                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                                      FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+                                    ],
+                                  ),
+                                );
+                                if (yes != true) return;
+                                try {
+                                  await _api.deleteVideo(video.id);
+                                  await _load();
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Could not delete video: $e')));
+                                  }
+                                }
                               },
                             ),
                             onTap: () async {
@@ -269,7 +290,7 @@ class _VideoDetailPageState extends State<_VideoDetailPage> {
     return Scaffold(
       appBar: AppBar(title: Text(video?.title ?? 'Video')),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonList()
           : video == null
               ? const Center(child: Text('Video not found.'))
               : ListView(

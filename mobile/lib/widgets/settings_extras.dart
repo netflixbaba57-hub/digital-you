@@ -90,7 +90,7 @@ class _SettingsExtrasState extends State<SettingsExtras> {
         SwitchListTile(
           title: const Text('Wake word: "Hey Digital You"'),
           subtitle: const Text(
-              'Tap the wake button in chat and say the phrase. '
+              'Open the + menu in chat, tap Wake word, say the phrase. '
               'Always-on listening needs a custom model and is not on.'),
           value: _wake,
           onChanged: (bool v) async {
@@ -217,8 +217,11 @@ class _SettingsExtrasState extends State<SettingsExtras> {
             onPressed: () async {
               final String url =
                   '${ApiService().baseUrl}/api/backup';
-              await launchUrl(Uri.parse(url),
+              final bool ok = await launchUrl(Uri.parse(url),
                   mode: LaunchMode.externalApplication);
+              if (!ok && mounted) {
+                setState(() => _note = 'Could not open the backup link.');
+              }
             },
             icon: const Icon(Icons.backup_outlined),
             label: const Text('Download backup'),
@@ -267,18 +270,26 @@ class _SettingsExtrasState extends State<SettingsExtras> {
                   icon: const Icon(Icons.check_circle, color: Colors.green),
                   tooltip: 'Approve',
                   onPressed: () async {
-                    await ApiService()
-                        .approveUser((u['id'] as num).toInt());
-                    await _load();
+                    try {
+                      await ApiService()
+                          .approveUser((u['id'] as num).toInt());
+                      await _load();
+                    } catch (e) {
+                      if (mounted) setState(() => _note = 'Approve failed: $e');
+                    }
                   },
                 ),
                 IconButton(
                   icon: const Icon(Icons.cancel, color: Colors.red),
                   tooltip: 'Reject',
                   onPressed: () async {
-                    await ApiService().approveUser((u['id'] as num).toInt(),
-                        approve: false);
-                    await _load();
+                    try {
+                      await ApiService().approveUser(
+                          (u['id'] as num).toInt(), approve: false);
+                      await _load();
+                    } catch (e) {
+                      if (mounted) setState(() => _note = 'Reject failed: $e');
+                    }
                   },
                 ),
               ]),
@@ -300,9 +311,13 @@ class _SettingsExtrasState extends State<SettingsExtras> {
                 ],
                 onChanged: (String? role) async {
                   if (role == null) return;
-                  await ApiService()
-                      .setUserRole((u['id'] as num).toInt(), role);
-                  await _load();
+                  try {
+                    await ApiService()
+                        .setUserRole((u['id'] as num).toInt(), role);
+                    await _load();
+                  } catch (e) {
+                    if (mounted) setState(() => _note = 'Role change failed: $e');
+                  }
                 },
               ),
             ),

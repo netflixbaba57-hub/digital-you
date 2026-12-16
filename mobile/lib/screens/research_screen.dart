@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -16,7 +18,9 @@ class _ResearchScreenState extends State<ResearchScreen> {
   final TextEditingController _topic = TextEditingController();
   String _depth = 'quick';
   bool _busy = false;
+  bool _pdfBusy = false;
   String? _paper;
+  int? _paperId;
   List<dynamic> _papers = <dynamic>[];
 
   @override
@@ -31,12 +35,20 @@ class _ResearchScreenState extends State<ResearchScreen> {
 
   Future<void> _run() async {
     final String topic = _topic.text.trim();
-    if (topic.length < 2) return;
+    if (topic.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Write a research topic first.')));
+      return;
+    }
     setState(() { _busy = true; _paper = null; });
     try {
       final Map<String, dynamic> res = await _api.research(topic, _depth);
       if (!mounted) return;
-      setState(() => _paper = res['paper_markdown'] as String?);
+      setState(() {
+        _paper = res['paper_markdown'] as String?;
+        final dynamic saved = res['saved'];
+        _paperId = saved is Map ? (saved['id'] as num?)?.toInt() : null;
+      });
       await _loadPapers();
     } catch (e) {
       if (mounted) {
@@ -45,6 +57,31 @@ class _ResearchScreenState extends State<ResearchScreen> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  void dispose() { _topic.dispose(); super.dispose(); }
+
+  Future<void> _sharePdf(int id, String topic) async {
+    setState(() => _pdfBusy = true);
+    try {
+      final Uint8List bytes = await _api.researchPaperPdf(id);
+      await SharePlus.instance.share(ShareParams(
+        files: <XFile>[
+          XFile.fromData(bytes,
+              name: 'research-$id.pdf', mimeType: 'application/pdf'),
+        ],
+        subject: 'Research paper: $topic',
+        text: 'Research paper (PDF): $topic',
+      ));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('PDF failed: ${ApiService.friendlyError(e)}')));
+      }
+    } finally {
+      if (mounted) setState(() => _pdfBusy = false);
     }
   }
 
@@ -90,6 +127,18 @@ class _ResearchScreenState extends State<ResearchScreen> {
         ]),
         if (_paper != null) ...<Widget>[
           const SizedBox(height: 16),
+          if (_paperId != null)
+            FilledButton.icon(
+              onPressed: _pdfBusy
+                  ? null
+                  : () => _sharePdf(_paperId!, _topic.text.trim()),
+              icon: _pdfBusy
+                  ? const SizedBox(width: 16, height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.picture_as_pdf_outlined),
+              label: const Text('Download / share PDF'),
+            ),
+          const SizedBox(height: 12),
           SelectableText(_paper!),
         ],
         if (_papers.isNotEmpty) ...<Widget>[
@@ -100,11 +149,29 @@ class _ResearchScreenState extends State<ResearchScreen> {
                 leading: const Icon(Icons.article_outlined),
                 title: Text((p as Map<String, dynamic>)['topic']?.toString() ?? ''),
                 subtitle: Text(p['created_at']?.toString() ?? ''),
+                trailing: IconButton(
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  tooltip: 'Download / share PDF',
+                  onPressed: _pdfBusy
+                      ? null
+                      : () => _sharePdf((p['id'] as num).toInt(),
+                          p['topic']?.toString() ?? 'Research'),
+                ),
                 onTap: () async {
-                  final Map<String, dynamic> full =
-                      await _api.researchPaper((p['id'] as num).toInt());
-                  if (mounted) {
-                    setState(() => _paper = full['paper_markdown'] as String?);
+                  try {
+                    final Map<String, dynamic> full =
+                        await _api.researchPaper((p['id'] as num).toInt());
+                    if (mounted) {
+                      setState(() {
+                        _paper = full['paper_markdown'] as String?;
+                        _paperId = (p['id'] as num).toInt();
+                      });
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Could not open paper: $e')));
+                    }
                   }
                 },
               )),

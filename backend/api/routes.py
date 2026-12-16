@@ -200,6 +200,8 @@ class ChatResponse(BaseModel):
     conversation_id: int | None = None
     timings_ms: dict = {}
     cached: bool = False
+    paper_id: int | None = None  # research paper saved by this reply
+    pdf_url: str | None = None  # /api/research/papers/{id}/pdf
 
 
 class MemoryRequest(BaseModel):
@@ -696,6 +698,19 @@ def research_paper(paper_id: int) -> dict:
     return paper
 
 
+@router.get("/research/papers/{paper_id}/pdf")
+def research_paper_pdf(paper_id: int):
+    """Download this user's paper as a PDF. Login required (middleware)
+    and another user's paper is a 404, never a leak."""
+    found = research_svc.get_paper_pdf(paper_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Paper not found.")
+    path, topic = found
+    return Response(content=path.read_bytes(), media_type="application/pdf",
+                    headers={"Content-Disposition":
+                             f'attachment; filename="{path.name}"'})
+
+
 @router.get("/dictionary/{word}")
 def dictionary_lookup(word: str, lang: str = "en") -> dict:
     return dict_svc.lookup(word, lang=lang)
@@ -1135,9 +1150,18 @@ def get_integrations() -> dict:
     merged = []
     for item in linked_svc.list_apps():
         base = env.get(item["platform"], {})
+        env_configured = bool(base.get("configured", False))
+        # "configured" means THIS user saved their own key in the app.
+        # A server .env key is reported separately so it never looks
+        # like the user's own linked account.
         merged.append({"api_name": "", "description": "", "can_do": [], "cannot_do": [], "requires": [], "sending_enabled": False, **base, **item,
-                       "configured": item["configured"] or base.get("configured", False),
-                       "source": "app" if item["configured"] else ("env" if base.get("configured") else "none")})
+                       "configured": item["configured"],
+                       "own_configured": item["configured"],
+                       "env_configured": env_configured,
+                       "source": "your saved key" if item["configured"] else ("server settings (.env)" if env_configured else "none"),
+                       "source_label": ("Connected with your saved key" if item["configured"]
+                                        else ("Server key is set, but you have not saved your own key" if env_configured
+                                              else "Not connected"))})
     return {"integrations": merged}
 
 
@@ -1239,10 +1263,13 @@ def test_integration(platform: str) -> dict:
     message. Unconfigured platforms answer honestly with
     ``status: "not_configured"`` (HTTP 200) instead of failing."""
     if platform in linked_svc.APPS and linked_svc.get_app_creds(platform):
-        result = linked_svc.test_app(platform)
+        result = {**linked_svc.test_app(platform), "source": "your saved key"}
+    elif platform in linked_svc.APPS and not _integration_or_404(platform).is_configured():
+        result = linked_svc.test_app(platform)  # clear save-first message
     else:
         connector = _integration_or_404(platform)
-        result = connector.test_connection()
+        result = {**connector.test_connection(),
+                  "source": "server settings (.env)"}
     log_audit(platform, "test", result.get("status", "unknown"))
     return result
 

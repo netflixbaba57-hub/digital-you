@@ -26,6 +26,7 @@ class _AdminScreenState extends State<AdminScreen> {
   }
 
   Future<void> _load() async {
+    if (mounted) setState(() => _note = 'Loading training…');
     try {
       final List<Map<String, dynamic>> items = await ApiService()
           .adminTraining(q: _search.text.trim(), kind: _kind);
@@ -93,13 +94,21 @@ class _AdminScreenState extends State<AdminScreen> {
                                 color: Colors.green),
                             tooltip: 'Approve (keep)',
                             onPressed: () async {
-                              await ApiService().adminTrainingApprove(
-                                  '${item['table']}',
-                                  (item['id'] as num).toInt());
-                              if (ctx.mounted) {
-                                ScaffoldMessenger.of(ctx).showSnackBar(
-                                    const SnackBar(
-                                        content: Text('Approved — kept.')));
+                              try {
+                                await ApiService().adminTrainingApprove(
+                                    '${item['table']}',
+                                    (item['id'] as num).toInt());
+                                if (ctx.mounted) {
+                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                      const SnackBar(
+                                          content: Text('Approved — kept.')));
+                                }
+                                await _load();
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                      SnackBar(content: Text('Approve failed: $e')));
+                                }
                               }
                             },
                           ),
@@ -108,10 +117,17 @@ class _AdminScreenState extends State<AdminScreen> {
                                 color: Colors.red),
                             tooltip: 'Reject / delete training',
                             onPressed: () async {
-                              await ApiService().adminTrainingDelete(
-                                  '${item['table']}',
-                                  (item['id'] as num).toInt());
-                              await _load();
+                              try {
+                                await ApiService().adminTrainingDelete(
+                                    '${item['table']}',
+                                    (item['id'] as num).toInt());
+                                await _load();
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                      SnackBar(content: Text('Delete failed: $e')));
+                                }
+                              }
                             },
                           ),
                         ]),

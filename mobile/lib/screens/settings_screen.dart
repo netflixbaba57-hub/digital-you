@@ -343,10 +343,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (mounted) widget.onLoggedOut();
             },
           ),
-          const ListTile(
-            leading: Icon(Icons.info_outline),
-            title: Text('About'),
-            subtitle: Text('Digital You v1.3.3 — fast chat, reminders, family mode, offline pack. Your data stays on your own server.'),
+          ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: const Text('About'),
+            subtitle: const Text('Digital You v1.3.3 — fast chat, reminders, family mode, offline pack. Your data stays on your own server.'),
+            onTap: () => showAboutDialog(
+              context: context,
+              applicationName: 'Digital You',
+              applicationVersion: ApiService.appVersion,
+              children: const <Widget>[
+                Text('Your data stays on your own server. '
+                    'The password vault stays only on this phone.'),
+              ],
+            ),
           ),
         ],
       ),

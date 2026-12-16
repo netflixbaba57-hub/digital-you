@@ -15,3 +15,4 @@ Pillow==11.0.0
 pypdf==5.1.0  # PDF attachment text extraction
 requests
 nltk  # optional offline WordNet dictionary
+reportlab==5.1.0  # research paper PDF (cover, TOC, chapters, page numbers)

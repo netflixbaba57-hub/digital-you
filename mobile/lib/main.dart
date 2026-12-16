@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/brain_screen.dart';
+import 'screens/home_screen.dart';
 import 'screens/admin_screen.dart';
 import 'screens/call_screen.dart';
 import 'screens/vault_screen.dart';
@@ -209,8 +212,32 @@ class _MainShellState extends State<MainShell> {
   }
 
   Future<void> _loadChats() async {
+    // Instant drawer: cached chat list first, server refresh after.
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? cached =
+          prefs.getString('chats_${ApiService.authUsername ?? 'user'}');
+      if (cached != null && mounted && _chats.isEmpty) {
+        final List<Map<String, dynamic>> chats =
+            (jsonDecode(cached) as List<dynamic>)
+                .map((dynamic e) => Map<String, dynamic>.from(e as Map))
+                .toList();
+        setState(() {
+          _chats = chats;
+          if (_conversationId == null && chats.isNotEmpty) {
+            _conversationId = (chats.first['id'] as num).toInt();
+            _chatTitle = chats.first['title'] as String? ?? 'Digital You';
+          }
+        });
+      }
+    } catch (_) {}
     try {
       final List<Map<String, dynamic>> chats = await _api.listConversations();
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+            'chats_${ApiService.authUsername ?? 'user'}', jsonEncode(chats));
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _chats = chats;
@@ -258,7 +285,15 @@ class _MainShellState extends State<MainShell> {
       ),
     );
     if (title == null || title.isEmpty) return;
-    await _api.renameConversation((chat['id'] as num).toInt(), title);
+    try {
+      await _api.renameConversation((chat['id'] as num).toInt(), title);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not rename chat: $e')));
+      }
+      return;
+    }
     if (_conversationId == (chat['id'] as num).toInt()) {
       setState(() => _chatTitle = title);
     }
@@ -267,7 +302,27 @@ class _MainShellState extends State<MainShell> {
 
   Future<void> _deleteChat(Map<String, dynamic> chat) async {
     final int id = (chat['id'] as num).toInt();
-    await _api.deleteConversation(id);
+    final bool? yes = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Delete this chat?'),
+        content: Text('"${chat['title'] ?? 'Chat'}" will be deleted. Memories stay.'),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    try {
+      await _api.deleteConversation(id);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not delete chat: $e')));
+      }
+      return;
+    }
     if (_conversationId == id) {
       setState(() { _conversationId = null; _chatTitle = 'Digital You'; });
     }
@@ -302,10 +357,18 @@ class _MainShellState extends State<MainShell> {
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: CircleAvatar(
-              radius: 16,
-              child: Text((ApiService.authUsername ?? 'Y')
-                  .substring(0, 1).toUpperCase()),
+            child: Tooltip(
+              message: 'Settings and servers',
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => _open(
+                    SettingsScreen(onLoggedOut: widget.onLoggedOut)),
+                child: CircleAvatar(
+                  radius: 16,
+                  child: Text((ApiService.authUsername ?? 'Y')
+                      .substring(0, 1).toUpperCase()),
+                ),
+              ),
             ),
           ),
         ],
@@ -358,6 +421,7 @@ class _MainShellState extends State<MainShell> {
                 );
               }),
               const Divider(),
+              _item(Icons.home_outlined, 'Home / status', const HomeScreen()),
               if ((ApiService.authUsername ?? '').toLowerCase() == 'yasir')
                 _item(Icons.admin_panel_settings_outlined,
                     'Admin — training', const AdminScreen()),
@@ -387,11 +451,8 @@ class _MainShellState extends State<MainShell> {
           ),
         ),
       ),
-      floatingActionButton: FloatingActionButton.small(
-        tooltip: 'Call Digital You',
-        onPressed: () => _open(const CallScreen()),
-        child: const Icon(Icons.mic),
-      ),
+      // No floating mic button: it sat on top of the chat send
+      // button. Call mode is in the drawer ('Call Digital You').
       body: ConversationScreen(
         key: ValueKey<int?>(_conversationId),
         conversationId: _conversationId,

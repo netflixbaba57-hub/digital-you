@@ -154,13 +154,24 @@ class BaseConnector:
 
     # --- small HTTP helpers (short timeouts, honest errors) ----------------
 
+    _client: httpx.Client | None = None
+
+    @classmethod
+    def _http(cls) -> httpx.Client:
+        # Shared keep-alive client for provider calls.
+        if BaseConnector._client is None:
+            BaseConnector._client = httpx.Client(
+                limits=httpx.Limits(max_keepalive_connections=10,
+                                    keepalive_expiry=60))
+        return BaseConnector._client
+
     @staticmethod
     def _get(url: str, **kwargs) -> httpx.Response:
-        return httpx.get(url, timeout=kwargs.pop("timeout", 8.0), **kwargs)
+        return BaseConnector._http().get(url, timeout=kwargs.pop("timeout", 8.0), **kwargs)
 
     @staticmethod
     def _post(url: str, **kwargs) -> httpx.Response:
-        return httpx.post(url, timeout=kwargs.pop("timeout", 10.0), **kwargs)
+        return BaseConnector._http().post(url, timeout=kwargs.pop("timeout", 10.0), **kwargs)
 
     @staticmethod
     def _provider_error(resp: httpx.Response, what: str) -> dict:

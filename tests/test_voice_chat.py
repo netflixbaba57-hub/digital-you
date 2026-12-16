@@ -155,7 +155,12 @@ def test_research_paper_citations(monkeypatch):
     r = c.post("/api/research", json={"topic": "MikroTik queues zqx", "depth": "quick"})
     assert r.status_code == 200, r.text
     paper = r.json()["paper_markdown"]
-    for part in ["# Research Paper", "## Abstract", "## Findings", "## Conclusion", "## Sources", "[1]", "[2]", "accessed"]:
+    for part in ["Final Year Project / Research Paper", "**Author:** Yasir",
+                 "## Abstract", "## Table of Contents",
+                 "## Chapter 1: Introduction", "## Chapter 2: Literature Review",
+                 "## Chapter 3: Methodology", "## Chapter 4: Findings / Results",
+                 "## Chapter 5: Discussion", "## Chapter 6: Conclusion",
+                 "## Chapter 7: References", "[1]", "[2]", "accessed"]:
         assert part in paper, part
     assert "https://en.wikipedia.org/wiki/MikroTik" in paper
     pid = r.json()["saved"]["id"]

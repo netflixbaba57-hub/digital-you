@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
+import '../widgets/skeleton.dart';
 
 /// Personal AI responder — Phase 8 (real screen).
 ///
@@ -116,7 +117,10 @@ class _ResponderScreenState extends State<ResponderScreen> {
   Future<void> _addTestMessage() async {
     final String sender = _senderController.text.trim();
     final String message = _messageController.text.trim();
-    if (sender.isEmpty || message.isEmpty) return;
+    if (sender.isEmpty || message.isEmpty) {
+      setState(() => _notice = 'Write a sender name and a message first.');
+      return;
+    }
     try {
       await _api.addResponderInbox(_testPlatform, sender, message, senderCategory: _testCategory);
       _senderController.clear();
@@ -171,7 +175,7 @@ class _ResponderScreenState extends State<ResponderScreen> {
         actions: <Widget>[IconButton(icon: const Icon(Icons.refresh), onPressed: _load)],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonList()
           : _error != null
               ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
               : ListView(

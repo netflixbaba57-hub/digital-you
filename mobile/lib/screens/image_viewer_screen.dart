@@ -94,8 +94,8 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
                   ),
                   const SizedBox(height: 12),
                   FilledButton(
-                    onPressed: () => setState(_decode),
-                    child: const Text('Retry'),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    child: const Text('Go back'),
                   ),
                 ],
               )

@@ -287,7 +287,7 @@ def route(message: str, status_fn=None):
         papers = research_svc.list_papers()
         if not papers:
             return _r("No research papers yet. Say: research: your topic", "research_list")
-        lines = [f"#{p['id']} {p.get('title') or p.get('topic','Paper')} ({str(p.get('created_at',''))[:10]})" for p in papers[:20]]
+        lines = [f"#{p['id']} {p.get('title') or p.get('topic','Paper')} ({str(p.get('created_at',''))[:10]}) — PDF: {p.get('pdf_url') or '/api/research/papers/' + str(p['id']) + '/pdf'}" for p in papers[:20]]
         return _r("Your research papers:\n" + "\n".join(lines) +
                   "\nSay: show paper <number>", "research_list")
     m = re.match(r"(?:show|open|read) paper\s+#?(\d+)$", low)
@@ -295,8 +295,11 @@ def route(message: str, status_fn=None):
         paper = research_svc.get_paper(int(m.group(1)))
         if not paper:
             return _r("That paper was not found. Say: my research papers", "research_show")
-        body = paper.get("markdown") or paper.get("content") or ""
-        return _r(body[:6000] or "Paper is empty.", "research_show")
+        body = paper.get("paper_markdown") or paper.get("markdown") or paper.get("content") or ""
+        pdf_url = paper.get("pdf_url") or f"/api/research/papers/{paper['id']}/pdf"
+        return _r((body[:6000] or "Paper is empty.") +
+                  f"\n\nPDF download: {pdf_url}", "research_show",
+                  paper_id=paper["id"], pdf_url=pdf_url)
     # Research
     if re.match(r"(research|research paper|research karo|research kar do|tahqeeq)\b", low):
         topic = re.sub(r"^(deep\s+)?research( paper)?( karo| kar do| on)?[: ]*", "", msg, flags=re.I).strip()
@@ -305,11 +308,14 @@ def route(message: str, status_fn=None):
         remembered = research_svc.remember_research(topic, result["sources"])
         saved = research_svc.save_paper(topic, result["paper_markdown"])
         src = "\n".join(f"- {s.get('title','Source')}: {s.get('url','')}" for s in result["sources"][:8])
+        pdf_url = saved.get("pdf_url") or f"/api/research/papers/{saved['id']}/pdf"
         reply = (result["paper_markdown"][:3500] +
                  f"\n\nSources:\n{src}\n\nFull paper saved (#{saved['id']}). "
+                 f"PDF ready (cover page, chapters, page numbers): {pdf_url} "
+                 f"— open Research in the app to download or share it. "
                  f"Key points are in my memory ({len(remembered)} notes). "
                  "Say: show paper " + str(saved["id"]))
-        return _r(reply, "research")
+        return _r(reply, "research", paper_id=saved["id"], pdf_url=pdf_url)
     # Image / diagram
     kind = detect_image_request(msg)
     if kind:

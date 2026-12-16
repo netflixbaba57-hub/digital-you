@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
+import '../widgets/skeleton.dart';
 
 /// Safe learning brain: what it learned about me. It only answers and
 /// remembers — it never runs commands, sends messages, deletes data,
@@ -20,6 +21,7 @@ class _BrainScreenState extends State<BrainScreen> {
   void initState() { super.initState(); _load(); }
 
   Future<void> _load() async {
+    if (mounted && _profile == null) setState(() => _loading = true);
     try {
       final Map<String, dynamic> p = await _api.brainProfile();
       if (mounted) setState(() => _profile = p);
@@ -54,7 +56,7 @@ class _BrainScreenState extends State<BrainScreen> {
         IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
       ]),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonList()
           : p == null
               ? const Center(child: Text('Brain profile not available.'))
               : ListView(padding: const EdgeInsets.all(16), children: <Widget>[
@@ -68,7 +70,14 @@ class _BrainScreenState extends State<BrainScreen> {
                     subtitle: const Text('Learn facts from my chats'),
                     value: p['learning_enabled'] as bool? ?? true,
                     onChanged: (bool v) async {
-                      await _api.setBrainLearning(v);
+                      try {
+                        await _api.setBrainLearning(v);
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Could not change learning: $e')));
+                        }
+                      }
                       await _load();
                     },
                   ),

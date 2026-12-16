@@ -39,7 +39,7 @@ def test_save_mask_isolation_and_test():
     items = client.get("/api/integrations", headers=b).json()["integrations"]
     tg = [i for i in items if i["platform"] == "telegram"][0]
     assert not tg["configured"] and tg["guide"]
-    with patch.object(linked.httpx, "get",
+    with patch.object(linked, "_http_get",
                       return_value=FakeResp(200, {"ok": True, "result": {"username": "mybot"}})):
         r = client.post("/api/integrations/telegram/test", headers=a)
     assert r.json()["reachable"] and "mybot" in r.json()["message"]
@@ -51,7 +51,7 @@ def test_whatsapp_save_and_send_test():
     r = client.post("/api/integrations/whatsapp", headers=a, json={"fields": {
         "phone_number_id": "111222", "access_token": "EAAtoken9999"}})
     assert r.status_code == 200
-    with patch.object(linked.httpx, "post", return_value=FakeResp(200, {"messages": []})):
+    with patch.object(linked, "_http_post", return_value=FakeResp(200, {"messages": []})):
         r = client.post("/api/integrations/whatsapp/send-test", headers=a,
                         json={"to": "923001234567", "message": "hi"})
     assert r.json()["sent"]
@@ -66,11 +66,11 @@ def test_ai_provider_save_select_chat_fallback():
                        json={"provider": "openai"}).json()["selected"] == "openai"
     fake = FakeResp(200, {"choices": [{"message": {"content": "provider jawab"}}],
                           "usage": {"total_tokens": 42}})
-    with patch.object(linked.httpx, "post", return_value=fake):
+    with patch.object(linked, "_http_post", return_value=fake):
         r = client.post("/api/chat", headers=a, json={"message": "salam"})
     assert r.json()["source"] == "openai" and r.json()["usage"]["total_tokens"] == 42
     # provider fail -> Ollama/fallback note, no crash
-    with patch.object(linked.httpx, "post", return_value=FakeResp(401, {"error": "bad"})):
+    with patch.object(linked, "_http_post", return_value=FakeResp(401, {"error": "bad"})):
         r = client.post("/api/chat", headers=a, json={"message": "salam"})
     assert r.status_code == 200 and "did not work" in r.json()["reply"]
     data = client.get("/api/ai-providers", headers=a).json()

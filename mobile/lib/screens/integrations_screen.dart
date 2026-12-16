@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_service.dart';
+import '../widgets/skeleton.dart';
 import 'ai_providers_screen.dart';
 
 /// Link your apps — v1.3.0.
@@ -160,11 +161,14 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
       final String label = field['label']?.toString() ?? key;
       final String value = _controllers[app.platform]?[key]?.text.trim() ?? '';
       fields[key] = value;
-      // The backend needs every required field, and a saved secret is
-      // never sent back (only a masked hint) — so to save again, the
-      // user must paste the secret again.
-      if (value.isEmpty && !label.toLowerCase().contains('optional')) {
-        _snack('Please fill in $label. A saved key is hidden, so paste it again to save.');
+      // Optional fields (e.g. Gmail address) may stay blank. A blank
+      // box also keeps the value already saved, so a saved secret
+      // never has to be pasted again just to change one field.
+      final bool optional = field['optional'] as bool? ??
+          label.toLowerCase().contains('optional');
+      final bool hasSaved = (app.values[key]?.toString() ?? '').isNotEmpty;
+      if (value.isEmpty && !optional && !hasSaved) {
+        _snack('Please fill in $label, then tap Save.');
         return;
       }
     }
@@ -176,8 +180,11 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
       setState(() => _result[app.platform] = 'Saved. Now tap Test.');
       _snack('${app.displayName} saved.');
       await _load();
-    } catch (_) {
-      _snack('Could not save. Check the values and try again.');
+    } catch (e) {
+      // Show the backend's own simple-English reason, not a generic one.
+      final String msg = ApiService.friendlyError(e);
+      if (mounted) setState(() => _result[app.platform] = '⚠️ $msg');
+      _snack(msg);
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -194,9 +201,10 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
             ? '✅ Connected. It works.'
             : '⚠️ Not working yet. ${result['message'] ?? ''}';
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      setState(() => _result[app.platform] = '⚠️ Test failed. Check your internet and try again.');
+      setState(() => _result[app.platform] =
+          '⚠️ ${ApiService.friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -223,8 +231,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
       setState(() => _result[app.platform] = 'Removed. Not connected now.');
       _snack('${app.displayName} removed.');
       await _load();
-    } catch (_) {
-      _snack('Could not remove. Try again.');
+    } catch (e) {
+      _snack(ApiService.friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -248,8 +256,8 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
             : '⚠️ Message not sent. ${result['message'] ?? ''}';
       });
       _snack(sent ? 'Test message sent.' : 'Message not sent. See the note below.');
-    } catch (_) {
-      _snack('Could not send. Check the number and try again.');
+    } catch (e) {
+      _snack(ApiService.friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -265,7 +273,7 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonList()
           : _error != null
               ? Center(
                   child: Padding(
@@ -329,8 +337,10 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
     final String status = unavailable
         ? 'Cannot be linked'
         : app.configured
-            ? '✅ Connected'
-            : 'Not connected';
+            ? '✅ Connected with your saved key'
+            : app.envConfigured
+                ? 'Server key is set — save your own key to link'
+                : 'Not connected';
     final List<String> guide = _guides[app.platform] ?? app.guide;
     return Card(
       child: ExpansionTile(
@@ -454,7 +464,7 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> {
         decoration: InputDecoration(
           labelText: label,
           hintText: saved.isEmpty ? null : 'Saved: $saved',
-          helperText: saved.isEmpty ? null : 'Paste it again if you want to save changes.',
+          helperText: saved.isEmpty ? null : 'Saved. Leave blank to keep it, or paste a new one to change it.',
           border: const OutlineInputBorder(),
           suffixIcon: secret
               ? IconButton(

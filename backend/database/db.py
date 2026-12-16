@@ -15,12 +15,29 @@ def _db_path() -> Path:
 
 
 def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(_db_path())
+    conn = sqlite3.connect(_db_path(), timeout=10)
     conn.row_factory = sqlite3.Row
+    # WAL + relaxed sync: reads do not block the writer and commits are
+    # fast on the small VM disk; busy_timeout avoids "database is locked".
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA cache_size=-8000")
     return conn
 
 
+_initialized: set[str] = set()
+
+
 def init_db() -> None:
+    """Create tables/indexes once per process per DB file.
+
+    Services call init_db() before almost every query; re-running ~30
+    CREATE/PRAGMA statements each time was pure delay on every action
+    (chat, dictionary, integrations list, memory search)."""
+    key = str(_db_path())
+    if key in _initialized:
+        return
     _db_path().parent.mkdir(parents=True, exist_ok=True)
     with get_connection() as conn:
         # Phase 5: permanent memory — local embedding vector (JSON) and
@@ -245,4 +262,19 @@ def init_db() -> None:
                 conn.execute(
                     f"ALTER TABLE {table} ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0"
                 )
+        for ddl in (
+            "CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id, id DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_memories_user_cat ON memories(user_id, category, id DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_documents_user ON documents(user_id, id DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_videos_user ON videos(user_id, id DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_reminders_user ON scheduled_reminders(user_id, status, remind_at)",
+            "CREATE INDEX IF NOT EXISTS idx_integration_audit_id ON integration_audit(id DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_expenses_user ON expenses(user_id, id DESC)",
+        ):
+            try:
+                conn.execute(ddl)
+            except Exception:
+                pass
         conn.commit()
+    _initialized.add(key)

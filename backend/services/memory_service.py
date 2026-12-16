@@ -28,6 +28,7 @@ import heapq
 import json
 import math
 import re
+import time
 from collections import Counter
 
 from core.config import settings
@@ -153,11 +154,13 @@ def _score(qsparse: dict[int, float], sparse: dict[int, float]) -> float:
 # In-memory index cache for 100k-scale search. Keyed by (count, max id,
 # max updated_at) so external bulk seeding is picked up automatically;
 # local writes also clear it explicitly.
-_INDEX_CACHE: dict = {"key": None, "rows": []}
+_INDEX_CACHE: dict = {"key": None, "rows": [], "inverted": {}, "checked_at": 0.0}
 
 def _invalidate_index() -> None:
     _INDEX_CACHE["key"] = None
     _INDEX_CACHE["rows"] = []
+    _INDEX_CACHE["inverted"] = {}
+    _INDEX_CACHE["checked_at"] = 0.0
 
 def warm_index() -> int:
     """Pre-load the search index (call at startup in a thread)."""
@@ -166,10 +169,12 @@ def warm_index() -> int:
         return len(_load_index(conn))
 
 def _load_index(conn) -> list[tuple]:
+    now = time.monotonic()
     key_row = conn.execute(
         "SELECT COUNT(*), COALESCE(MAX(id),0), COALESCE(MAX(updated_at),'') FROM memories"
     ).fetchone()
     key = tuple(key_row)
+    _INDEX_CACHE["checked_at"] = now
     if _INDEX_CACHE["key"] == key:
         return _INDEX_CACHE["rows"]
     rows = []
@@ -186,9 +191,26 @@ def _load_index(conn) -> list[tuple]:
                          (encode_embedding(sparse), row["id"]))
         rows.append((row["id"], row["category"], row["user_id"], row["source"], sparse))
     conn.commit()
+    # Inverted index bucket -> [(row_index, weight)]: search then only
+    # scores rows sharing a query bucket instead of scanning all 100k.
+    inverted: dict[int, list[tuple[int, float]]] = {}
+    for idx, (_rid, _cat, _uid, _src, sparse) in enumerate(rows):
+        for bucket, weight in sparse.items():
+            inverted.setdefault(bucket, []).append((idx, weight))
     _INDEX_CACHE["key"] = key
     _INDEX_CACHE["rows"] = rows
+    _INDEX_CACHE["inverted"] = inverted
     return rows
+
+
+def _candidate_scores(qsparse: dict[int, float]) -> dict[int, float]:
+    """Row-index -> cosine score, via the inverted index only."""
+    scores: dict[int, float] = {}
+    inverted = _INDEX_CACHE.get("inverted") or {}
+    for bucket, qweight in qsparse.items():
+        for idx, weight in inverted.get(bucket, ()):  # shared buckets only
+            scores[idx] = scores.get(idx, 0.0) + qweight * weight
+    return scores
 
 
 def _row_to_dict(row) -> dict:
@@ -229,10 +251,11 @@ def add_memory(category: str, content: str, source: str | None = None) -> dict:
         # O(rows x query buckets), fast even with a 100k shared corpus.
         uid = current_user_id.get()
         best: tuple[float, int] | None = None
-        for rid, _cat, ruid, _src, sparse in _load_index(conn):
+        rows = _load_index(conn)
+        for idx, score in _candidate_scores(vec).items():
+            rid, _cat, ruid, _src, _sparse = rows[idx]
             if ruid != uid:
                 continue
-            score = _score(vec, sparse)
             if best is None or score > best[0]:
                 best = (score, rid)
         if best is not None and best[0] >= settings.memory_duplicate_threshold:
@@ -297,15 +320,17 @@ def search_memories(query: str, category: str | None = None, limit: int = 10) ->
     threshold = settings.memory_search_threshold
     uid = current_user_id.get()
     with get_connection() as conn:
+        rows = _load_index(conn)
         scored: list[tuple[float, int]] = []
-        for rid, rcat, ruid, rsrc, sparse in _load_index(conn):
+        for idx, score in _candidate_scores(qsparse).items():
+            if score < threshold:
+                continue
+            rid, rcat, ruid, rsrc, _sparse = rows[idx]
             if category and rcat != category:
                 continue
             if uid != 0 and not (ruid == uid or (ruid == 0 and (rsrc or "").startswith("corpus:"))):
                 continue
-            score = _score(qsparse, sparse)
-            if score >= threshold:
-                scored.append((score, rid))
+            scored.append((score, rid))
         top = heapq.nlargest(limit, scored)
         out = []
         for score, rid in top:

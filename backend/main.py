@@ -139,6 +139,17 @@ async def lifespan(_app: FastAPI):
     # Warm the Ollama model into RAM so first chat has fast first token.
     from services.ollama_client import default_client
     threading.Thread(target=default_client.warm_up, daemon=True).start()
+    # Preload dictionary seed + curated words and linked-app tables so
+    # the first dictionary / integrations tap has no cold-start delay.
+    def _preload():
+        try:
+            from services import dictionary as _dict
+            _dict._seed()
+            from services import linked as _linked
+            _linked._ensure_tables()
+        except Exception:
+            pass
+    threading.Thread(target=_preload, daemon=True).start()
     yield
 
 

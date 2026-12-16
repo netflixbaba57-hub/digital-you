@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
+import '../widgets/skeleton.dart';
 import '../services/server_manager.dart';
 
 /// Tools — one place to check the whole system: selected server
@@ -87,7 +88,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
         value: images == null
             ? 'Status not available'
             : images['available'] == true
-                ? 'Ready (${images['engine'] ?? 'local'}) — chat me "flowchart banao: A -> B" likho'
+                ? 'Ready (${images['engine'] ?? 'local'}) — in chat write: flowchart banao: A -> B'
                 : 'Not available',
         ok: images?['available'] == true,
       ),
@@ -135,7 +136,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonList()
           : ListView(
               padding: const EdgeInsets.all(16),
               children: <Widget>[
@@ -157,7 +158,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
                 FilledButton.icon(
                   onPressed: _testAllServers,
                   icon: const Icon(Icons.wifi_tethering),
-                  label: const Text('Sab servers ka connection test'),
+                  label: const Text('Test all server connections'),
                 ),
                 const SizedBox(height: 8),
                 for (final ServerProfile profile in ServerManager.servers)

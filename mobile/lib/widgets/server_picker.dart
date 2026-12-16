@@ -111,8 +111,17 @@ class _ServerPickerState extends State<ServerPicker> {
       if (mounted) setState(() {});
       widget.onSelected(profile, true);
     } else {
+      final bool wasSelected = ServerManager.selected.id == existing.id;
       await ServerManager.update(existing, name.text, url.text);
       if (mounted) setState(() {});
+      // Editing the selected server changes where the app talks:
+      // notify so login/settings drop the old session, same as a
+      // server switch. (Before, the old token was silently reused
+      // against the new URL.)
+      if (wasSelected) {
+        await ApiService.loadAuth();
+        widget.onSelected(ServerManager.selected, true);
+      }
     }
   }
 

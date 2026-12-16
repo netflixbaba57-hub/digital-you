@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -221,6 +222,10 @@ class IntegrationStatus {
     this.values = const <String, dynamic>{},
     this.guide = const <String>[],
     this.unavailable = false,
+    this.source = 'none',
+    this.sourceLabel = '',
+    this.envConfigured = false,
+    this.ownConfigured = false,
   });
 
   factory IntegrationStatus.fromJson(Map<String, dynamic> json) => IntegrationStatus(
@@ -238,6 +243,10 @@ class IntegrationStatus {
         values: Map<String, dynamic>.from(json['values'] as Map? ?? const <String, dynamic>{}),
         guide: (json['guide'] as List<dynamic>? ?? const <dynamic>[]).map((dynamic e) => e.toString()).toList(),
         unavailable: json['unavailable'] as bool? ?? false,
+        source: json['source'] as String? ?? 'none',
+        sourceLabel: json['source_label'] as String? ?? '',
+        envConfigured: json['env_configured'] as bool? ?? false,
+        ownConfigured: json['own_configured'] as bool? ?? (json['configured'] as bool? ?? false),
       );
 
   final String platform;
@@ -254,6 +263,12 @@ class IntegrationStatus {
   final Map<String, dynamic> values;
   final List<String> guide;
   final bool unavailable;
+  /// 'your saved key' | 'server settings (.env)' | 'none'.
+  /// [configured] is true only for the user's own saved key.
+  final String source;
+  final String sourceLabel;
+  final bool envConfigured;
+  final bool ownConfigured;
 
   String get stateLabel => !configured ? 'Not configured' : (sendingEnabled ? 'Configured • sending on' : 'Configured • draft only');
 }
@@ -686,6 +701,14 @@ class ApiService {
     return jsonDecode(r.body) as Map<String, dynamic>;
   }
 
+  /// Download a saved research paper as PDF bytes (login required;
+  /// the backend only serves this user's own papers).
+  Future<Uint8List> researchPaperPdf(int id) async {
+    final http.Response r = await http.get(_uri('/api/research/papers/$id/pdf'), headers: _authHeaders).timeout(const Duration(seconds: 60));
+    if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
+    return r.bodyBytes;
+  }
+
   Future<Map<String, dynamic>> brainProfile() async {
     final http.Response r = await http.get(_uri('/api/brain/profile'), headers: _authHeaders).timeout(const Duration(seconds: 10));
     if (r.statusCode != 200) throw Exception(friendlyHttpError(r));
@@ -756,7 +779,7 @@ class ApiService {
       final http.StreamedResponse streamed =
           await client.send(request).timeout(const Duration(seconds: 30));
       if (streamed.statusCode == 404 || streamed.statusCode == 405) {
-        return sendChat(message,
+        return await sendChat(message,
             attachmentIds: attachmentIds, conversationId: conversationId);
       }
       if (streamed.statusCode != 200) {

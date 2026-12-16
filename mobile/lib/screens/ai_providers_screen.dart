@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_service.dart';
+import '../widgets/skeleton.dart';
 
 /// Choose your AI — v1.3.0.
 ///
@@ -217,7 +218,7 @@ class _AiProvidersScreenState extends State<AiProvidersScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonList()
           : _error != null
               ? Center(
                   child: Padding(

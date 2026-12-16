@@ -22,9 +22,9 @@ APPS: dict[str, dict] = {
     "whatsapp": {
         "display_name": "WhatsApp Business",
         "fields": [
-            {"key": "phone_number_id", "label": "Phone Number ID", "secret": False},
-            {"key": "access_token", "label": "Access Token", "secret": True},
-            {"key": "business_id", "label": "Business Account ID (optional)", "secret": False},
+            {"key": "phone_number_id", "label": "Phone Number ID", "secret": False, "optional": False},
+            {"key": "access_token", "label": "Access Token", "secret": True, "optional": False},
+            {"key": "business_id", "label": "Business Account ID (optional)", "secret": False, "optional": True},
         ],
         "required": ["phone_number_id", "access_token"],
         "guide": [
@@ -38,7 +38,7 @@ APPS: dict[str, dict] = {
     },
     "telegram": {
         "display_name": "Telegram Bot",
-        "fields": [{"key": "bot_token", "label": "Bot Token", "secret": True}],
+        "fields": [{"key": "bot_token", "label": "Bot Token", "secret": True, "optional": False}],
         "required": ["bot_token"],
         "guide": [
             "Open Telegram. Open @BotFather. Send /newbot. Give your bot a name.",
@@ -50,10 +50,10 @@ APPS: dict[str, dict] = {
     "gmail": {
         "display_name": "Gmail",
         "fields": [
-            {"key": "client_id", "label": "OAuth Client ID", "secret": False},
-            {"key": "client_secret", "label": "OAuth Client Secret", "secret": True},
-            {"key": "refresh_token", "label": "Refresh Token", "secret": True},
-            {"key": "email", "label": "Gmail address", "secret": False},
+            {"key": "client_id", "label": "OAuth Client ID", "secret": False, "optional": False},
+            {"key": "client_secret", "label": "OAuth Client Secret", "secret": True, "optional": False},
+            {"key": "refresh_token", "label": "Refresh Token", "secret": True, "optional": False},
+            {"key": "email", "label": "Gmail address (optional)", "secret": False, "optional": True},
         ],
         "required": ["client_id", "client_secret", "refresh_token"],
         "guide": [
@@ -67,8 +67,8 @@ APPS: dict[str, dict] = {
     "messenger": {
         "display_name": "Messenger (Facebook Page)",
         "fields": [
-            {"key": "page_id", "label": "Page ID", "secret": False},
-            {"key": "page_access_token", "label": "Page Access Token", "secret": True},
+            {"key": "page_id", "label": "Page ID", "secret": False, "optional": False},
+            {"key": "page_access_token", "label": "Page Access Token", "secret": True, "optional": False},
         ],
         "required": ["page_id", "page_access_token"],
         "guide": [
@@ -81,8 +81,8 @@ APPS: dict[str, dict] = {
     "instagram": {
         "display_name": "Instagram (Business/Creator)",
         "fields": [
-            {"key": "account_id", "label": "Instagram Account ID", "secret": False},
-            {"key": "access_token", "label": "Access Token", "secret": True},
+            {"key": "account_id", "label": "Instagram Account ID", "secret": False, "optional": False},
+            {"key": "access_token", "label": "Access Token", "secret": True, "optional": False},
         ],
         "required": ["account_id", "access_token"],
         "guide": [
@@ -117,7 +117,12 @@ PROVIDERS: dict[str, dict] = {
 }
 
 
+_tables_ready = False
+
 def _ensure_tables() -> None:
+    global _tables_ready
+    if _tables_ready:
+        return
     init_db()
     with get_connection() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS user_integrations (
@@ -130,10 +135,59 @@ def _ensure_tables() -> None:
             PRIMARY KEY (user_id, provider))""")
         conn.execute("""CREATE TABLE IF NOT EXISTS user_ai_settings (
             user_id INTEGER PRIMARY KEY, selected_provider TEXT NOT NULL DEFAULT 'ollama')""")
+        conn.commit()
+    _tables_ready = True
 
 
 def _mask(v: str) -> str:
     return ("****" + v[-4:]) if len(v) > 4 else "****"
+
+
+# Shared keep-alive client: save/test/provider calls reuse connections
+# instead of a fresh TLS handshake per call.
+_http_client: httpx.Client | None = None
+
+def _http() -> httpx.Client:
+    global _http_client
+    if _http_client is None:
+        _http_client = httpx.Client(
+            limits=httpx.Limits(max_keepalive_connections=10,
+                                keepalive_expiry=60))
+    return _http_client
+
+def _http_get(url, **kwargs):
+    return _http().get(url, **kwargs)
+
+def _http_post(url, **kwargs):
+    return _http().post(url, **kwargs)
+
+def _friendly_http(name: str, r) -> str:
+    """Simple-English error with the provider detail kept short."""
+    detail = ""
+    try:
+        data = r.json()
+        if isinstance(data, dict):
+            err = data.get("error") or data.get("description") or ""
+            if isinstance(err, dict):
+                detail = str(err.get("message") or err.get("error_description") or "")
+            else:
+                detail = str(err)
+            detail = detail or str(data.get("error_description") or "")
+    except Exception:
+        pass
+    detail = (detail or (r.text or "")[:160]).strip()
+    if r.status_code in (401, 403):
+        base = (f"{name} did not accept this key/token. Check you pasted "
+                f"the right one, with no extra spaces, then Save and Test again.")
+    elif r.status_code == 404:
+        base = f"{name} could not find that ID. Check the ID you pasted."
+    elif r.status_code == 429:
+        base = f"{name} is busy (too many requests). Wait a minute and Test again."
+    elif r.status_code >= 500:
+        base = f"{name} has a server problem right now. Try again later."
+    else:
+        base = f"{name} said no (HTTP {r.status_code}). Check the values and try again."
+    return f"{base} Detail: {detail}" if detail else base
 
 
 # --- apps -------------------------------------------------------------------
@@ -141,10 +195,18 @@ def _mask(v: str) -> str:
 def save_app(app: str, fields: dict) -> dict:
     if app not in APPS or APPS[app].get("unavailable"):
         raise ValueError(f"unknown app {app!r}")
-    clean = {f["key"]: str(fields.get(f["key"], "")).strip() for f in APPS[app]["fields"]}
-    missing = [k for k in APPS[app]["required"] if not clean.get(k)]
+    # Partial update: a blank box keeps the value already saved, so a
+    # saved secret never has to be pasted again just to change one field.
+    existing = get_app_creds(app) or {}
+    clean = {}
+    for f in APPS[app]["fields"]:
+        value = str(fields.get(f["key"], "") or "").strip()
+        clean[f["key"]] = value or str(existing.get(f["key"], "") or "")
+    labels = {f["key"]: f["label"] for f in APPS[app]["fields"]}
+    missing = [labels[k] for k in APPS[app]["required"] if not clean.get(k)]
     if missing:
-        raise ValueError(f"missing fields: {', '.join(missing)}")
+        raise ValueError("Please fill in: " + ", ".join(missing) +
+                         ". Then tap Save.")
     _ensure_tables()
     with get_connection() as conn:
         conn.execute(
@@ -184,8 +246,13 @@ def app_status(app: str) -> dict:
             v = creds.get(f["key"], "")
             masked[f["key"]] = _mask(v) if (v and f["secret"]) else v
     return {"platform": app, "display_name": meta["display_name"],
-            "configured": bool(creds), "unavailable": bool(meta.get("unavailable")),
-            "fields": meta["fields"], "values": masked,
+            "configured": bool(creds), "own_configured": bool(creds),
+            "source": "your saved key" if creds else "none",
+            "source_label": ("Connected with your saved key" if creds
+                             else "Not connected"),
+            "unavailable": bool(meta.get("unavailable")),
+            "fields": meta["fields"], "required": meta["required"],
+            "values": masked,
             "guide": meta["guide"], "setup_url": meta["setup_url"]}
 
 
@@ -198,37 +265,48 @@ def test_app(app: str) -> dict:
     if not creds:
         return {"platform": app, "configured": False, "reachable": False,
                 "status": "not_configured",
-                "message": "First fill the boxes and tap Save. Then tap Test."}
+                "message": ("Save first: fill the boxes and tap Save, then "
+                            "tap Test. Test only checks the saved key — "
+                            "it does not use values you typed but did not save.")}
+    labels = {f["key"]: f["label"] for f in APPS[app]["fields"]}
+    missing = [labels[k] for k in APPS[app]["required"] if not creds.get(k)]
+    if missing:
+        return {"platform": app, "configured": False, "reachable": False,
+                "status": "not_configured",
+                "message": "Please fill in: " + ", ".join(missing) +
+                           ". Tap Save, then Test."}
     try:
         if app == "whatsapp":
-            r = httpx.get(f"https://graph.facebook.com/v21.0/{creds['phone_number_id']}",
+            r = _http_get(f"https://graph.facebook.com/v21.0/{creds['phone_number_id']}",
                           params={"fields": "display_phone_number,verified_name"},
                           headers={"Authorization": f"Bearer {creds['access_token']}"}, timeout=15)
             ok = r.status_code == 200
             msg = (f"WhatsApp is linked: {r.json().get('display_phone_number','')} "
-                   f"({r.json().get('verified_name','')})") if ok else f"Meta API HTTP {r.status_code}: {r.text[:200]}"
+                   f"({r.json().get('verified_name','')})") if ok else _friendly_http("WhatsApp (Meta)", r)
         elif app == "telegram":
-            r = httpx.get(f"https://api.telegram.org/bot{creds['bot_token']}/getMe", timeout=15)
+            r = _http_get(f"https://api.telegram.org/bot{creds['bot_token']}/getMe", timeout=15)
             ok = r.status_code == 200 and r.json().get("ok")
-            msg = f"Telegram bot is linked: @{r.json()['result'].get('username','')}" if ok else f"Telegram HTTP {r.status_code}: {r.text[:200]}"
+            msg = f"Telegram bot is linked: @{r.json()['result'].get('username','')}" if ok else _friendly_http("Telegram", r)
         elif app == "gmail":
-            r = httpx.post("https://oauth2.googleapis.com/token", timeout=15, data={
+            r = _http_post("https://oauth2.googleapis.com/token", timeout=15, data={
                 "client_id": creds["client_id"], "client_secret": creds["client_secret"],
                 "refresh_token": creds["refresh_token"], "grant_type": "refresh_token"})
             ok = r.status_code == 200 and bool(r.json().get("access_token"))
-            msg = "Gmail is linked. The token works." if ok else f"Google HTTP {r.status_code}: {r.text[:200]}"
+            msg = "Gmail is linked. The token works." if ok else _friendly_http("Gmail (Google)", r)
         elif app in ("messenger", "instagram"):
             token = creds.get("page_access_token") or creds.get("access_token")
-            r = httpx.get("https://graph.facebook.com/v21.0/me",
+            r = _http_get("https://graph.facebook.com/v21.0/me",
                           params={"fields": "id,name", "access_token": token}, timeout=15)
             ok = r.status_code == 200
-            msg = f"{APPS[app]['display_name']} is linked: {r.json().get('name','')}" if ok else f"Meta API HTTP {r.status_code}: {r.text[:200]}"
+            msg = f"{APPS[app]['display_name']} is linked: {r.json().get('name','')}" if ok else _friendly_http(APPS[app]['display_name'], r)
         else:
             return {"platform": app, "configured": True, "reachable": False,
                     "status": "unavailable", "message": "This app cannot be linked."}
     except Exception as exc:
         return {"platform": app, "configured": True, "reachable": False,
-                "status": "unreachable", "message": f"Could not connect: {exc}"}
+                "status": "unreachable",
+                "message": f"Could not connect to {APPS[app]['display_name']}. "
+                           f"Check the server internet and try again. Detail: {exc}"}
     return {"platform": app, "configured": True, "reachable": bool(ok),
             "status": "reachable" if ok else "unreachable", "message": msg}
 
@@ -237,12 +315,12 @@ def whatsapp_send_test(to: str, message: str) -> dict:
     creds = get_app_creds("whatsapp")
     if not creds:
         raise ValueError("Link WhatsApp first.")
-    r = httpx.post(f"https://graph.facebook.com/v21.0/{creds['phone_number_id']}/messages",
+    r = _http_post(f"https://graph.facebook.com/v21.0/{creds['phone_number_id']}/messages",
                    headers={"Authorization": f"Bearer {creds['access_token']}"}, timeout=20,
                    json={"messaging_product": "whatsapp", "to": to,
                          "type": "text", "text": {"body": message}})
     return {"sent": r.status_code == 200, "status_code": r.status_code,
-            "message": "Test message sent." if r.status_code == 200 else r.text[:300]}
+            "message": "Test message sent." if r.status_code == 200 else _friendly_http("WhatsApp (Meta)", r)}
 
 
 # --- AI providers -------------------------------------------------------------
@@ -251,7 +329,9 @@ def save_provider(provider: str, api_key: str, model: str | None = None) -> dict
     if provider not in PROVIDERS:
         raise ValueError(f"unknown provider {provider!r}")
     if not api_key.strip():
-        raise ValueError("API key is empty.")
+        if _provider_row(provider):
+            return provider_status(provider)  # blank = keep saved key
+        raise ValueError("Please paste your API key first, then tap Save.")
     _ensure_tables()
     with get_connection() as conn:
         conn.execute(
@@ -331,17 +411,17 @@ def test_provider(provider: str) -> dict:
     key = decrypt_text(row[0])
     try:
         if provider == "anthropic":
-            r = httpx.get("https://api.anthropic.com/v1/models", timeout=15,
+            r = _http_get("https://api.anthropic.com/v1/models", timeout=15,
                           headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
         elif provider == "openai":
-            r = httpx.get("https://api.openai.com/v1/models", timeout=15,
+            r = _http_get("https://api.openai.com/v1/models", timeout=15,
                           headers={"Authorization": f"Bearer {key}"})
         else:
-            r = httpx.get("https://generativelanguage.googleapis.com/v1beta/models",
+            r = _http_get("https://generativelanguage.googleapis.com/v1beta/models",
                           params={"key": key}, timeout=15)
         ok = r.status_code == 200
         return {"provider": provider, "configured": True, "reachable": ok,
-                "message": "Your API key works." if ok else f"HTTP {r.status_code}: {r.text[:200]}"}
+                "message": "Your API key works." if ok else _friendly_http(PROVIDERS[provider]['display_name'], r)}
     except Exception as exc:
         return {"provider": provider, "configured": True, "reachable": False,
                 "message": f"Could not connect: {exc}"}
@@ -362,7 +442,7 @@ def provider_chat(message: str, history: list[dict] | None = None) -> dict | Non
              for t in (history or []) if t.get("role") in ("user", "assistant")][-10:]
     try:
         if provider == "anthropic":
-            r = httpx.post("https://api.anthropic.com/v1/messages", timeout=120,
+            r = _http_post("https://api.anthropic.com/v1/messages", timeout=120,
                            headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
                            json={"model": model, "max_tokens": 1024, "system": system,
                                  "messages": turns + [{"role": "user", "content": message}]})
@@ -370,7 +450,7 @@ def provider_chat(message: str, history: list[dict] | None = None) -> dict | Non
             reply = "".join(b.get("text", "") for b in data.get("content", []))
             usage = data.get("usage", {})
         elif provider == "openai":
-            r = httpx.post("https://api.openai.com/v1/chat/completions", timeout=120,
+            r = _http_post("https://api.openai.com/v1/chat/completions", timeout=120,
                            headers={"Authorization": f"Bearer {key}"},
                            json={"model": model,
                                  "messages": [{"role": "system", "content": system}] + turns + [{"role": "user", "content": message}]})
@@ -381,13 +461,13 @@ def provider_chat(message: str, history: list[dict] | None = None) -> dict | Non
             contents = [{"role": "model" if t["role"] == "assistant" else "user",
                          "parts": [{"text": t["content"]}]} for t in turns]
             contents.append({"role": "user", "parts": [{"text": message}]})
-            r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            r = _http_post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                            params={"key": key}, timeout=120, json={"contents": contents, "systemInstruction": {"parts": [{"text": system}]}})
             data = r.json()
             reply = data["candidates"][0]["content"]["parts"][0]["text"]
             usage = data.get("usageMetadata", {})
         if r.status_code != 200 or not reply:
-            return {"error": f"{PROVIDERS[provider]['display_name']} HTTP {r.status_code}: {r.text[:200]}"}
+            return {"error": _friendly_http(PROVIDERS[provider]['display_name'], r)}
         return {"reply": reply, "source": provider, "model": model,
                 "intent": "general_chat", "tool": None, "confidence": 1.0,
                 "memory_used": False, "memory_ids": [], "usage": usage}

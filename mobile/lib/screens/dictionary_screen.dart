@@ -18,7 +18,11 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
 
   Future<void> _search() async {
     final String word = _word.text.trim();
-    if (word.isEmpty) return;
+    if (word.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Write a word first.')));
+      return;
+    }
     setState(() => _busy = true);
     try {
       final Map<String, dynamic> e = await _api.dictionary(word);
@@ -32,6 +36,9 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  @override
+  void dispose() { _word.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
